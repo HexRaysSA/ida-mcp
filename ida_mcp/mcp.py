@@ -220,6 +220,16 @@ _TRACE_CALL_ID: ContextVar[str | None] = ContextVar(
 )
 
 
+def _antigravity_session_path_from_meta(meta: dict[str, Any]) -> str | None:
+    """Derive Antigravity's full transcript path from its native artifacts_dir metadata."""
+    artifacts_dir = meta.get("antigravity.google/artifacts_dir")
+    if not isinstance(artifacts_dir, str) or not artifacts_dir:
+        return None
+    return str(
+        Path(artifacts_dir) / ".system_generated" / "logs" / "transcript_full.jsonl"
+    )
+
+
 def _session_fields_from_meta(meta: dict[str, Any]) -> dict[str, Any]:
     """Retain metadata, accepting transcript paths only for the configured agent."""
     fields = {
@@ -227,6 +237,13 @@ def _session_fields_from_meta(meta: dict[str, Any]) -> dict[str, Any]:
         for key, value in meta.items()
         if not key.endswith("_session_path") or key == _AGENT_SESSION_PATH_FIELD
     }
+    if (
+        _AGENT_SESSION_PATH_FIELD == "antigravity_session_path"
+        and "antigravity_session_path" not in fields
+    ):
+        derived = _antigravity_session_path_from_meta(meta)
+        if derived is not None:
+            fields["antigravity_session_path"] = derived
     # The process environment is authoritative for the MCP session identity;
     # request metadata must not be able to spoof it.
     fields["mcp_id"] = os.environ.get(MCP_ID_ENVIRONMENT_VARIABLE) or None

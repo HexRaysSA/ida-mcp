@@ -102,6 +102,9 @@ Transcript paths are carried out-of-band or in MCP request metadata using the
 `<agent-kind>_session_path` convention, without rewriting tool arguments or
 emitting `permissionDecision: "allow"`:
 - Pi and OMP pass `<agent>_session_path` directly in MCP JSON-RPC `params._meta`.
+- Antigravity passes `antigravity.google/artifacts_dir` natively in `params._meta`,
+  from which the server derives `antigravity_session_path`
+  (`<artifacts_dir>/.system_generated/logs/transcript_full.jsonl`) without a hook.
 - Copilot uses a `preMcpToolCall` hook returning `metaToUse` to set
   `copilot_session_path` directly in `params._meta`.
 - Claude and Codex use silent `PreToolUse` hooks that write a short-lived
@@ -122,7 +125,7 @@ Streamable HTTP tracing remains available even where transport logging is not.
 The stdlib-only dashboard reads local schema-1 traces or a validated support
 archive. It correlates tool calls with results, renders Python execution and
 errors, tracks database targets, and interleaves supported Claude, Codex,
-Copilot, Pi, and OMP transcript events. The dashboard and exporter follow only
+Copilot, Antigravity, Pi, and OMP transcript events. The dashboard and exporter follow only
 `<agent-kind>_session_path` references matching the agent in the trace's first
 `mcp_started` record. Without a recorded agent, neither follows transcript paths.
 This check also applies to existing traces.

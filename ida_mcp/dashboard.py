@@ -559,6 +559,7 @@ table.sessions td:first-child a { word-break: break-all; }
 .badge.claude { color: #b0530a; border-color: #b0530a55; }
 .badge.codex { color: var(--ok); border-color: var(--ok); }
 .badge.copilot { color: #6f42c1; border-color: #6f42c155; }
+.badge.antigravity { color: #1a73e8; border-color: #1a73e855; }
 .badge.pi { color: var(--accent); border-color: var(--accent); }
 .badge.omp { color: #9b59ff; border-color: #9b59ff; }
 .badge.open { color: var(--ok); border-color: var(--ok); }
@@ -1522,6 +1523,16 @@ def _detect_agent_kind(records: list[dict]) -> str:
             "event_msg",
         ):
             return "codex"
+        if (
+            record_type
+            in {
+                "USER_INPUT",
+                "PLANNER_RESPONSE",
+                "CONVERSATION_HISTORY",
+            }
+            and "step_index" in record
+        ):
+            return "antigravity"
         if record_type in ("user", "assistant"):
             return "claude"
     return "unknown"
@@ -1567,6 +1578,8 @@ def _agent_models(records: list[dict], kind: str) -> list[str]:
                     model = data.get("newModel")
                     if model == "auto":
                         model = None
+        elif kind == "antigravity" and record_type == "PLANNER_RESPONSE":
+            model = record.get("model")
         if isinstance(model, str) and model and model not in models:
             models.append(model)
     return models
@@ -1600,6 +1613,14 @@ def _mcp_tool_name(tool_name: str) -> str | None:
         candidate = tool_name[4:]
     elif tool_name.startswith("mcp__"):
         candidate = tool_name.rsplit("__", 1)[-1]
+    elif tool_name.startswith("mcp_"):
+        for mcp_name in _MCP_TOOL_NAMES:
+            suffix = f"_{mcp_name}"
+            if tool_name.endswith(suffix):
+                prefix = tool_name[: -len(suffix)]
+                if prefix == "mcp_ida" or prefix.endswith("_ida"):
+                    return mcp_name
+        return None
     elif "." in tool_name:
         server, _, candidate = tool_name.rpartition(".")
         if "ida" not in server.lower():
@@ -1610,9 +1631,12 @@ def _mcp_tool_name(tool_name: str) -> str | None:
 
 
 def _tool_display_name(tool_name: str) -> str:
-    """Render names consistently, including prefixed Pi and Copilot tools."""
+    """Render names consistently, including prefixed Pi, Copilot, and Antigravity tools."""
     mcp_name = _mcp_tool_name(tool_name)
-    if tool_name.startswith(("ida_", "ida-")) and mcp_name:
+    if (
+        tool_name.startswith(("ida_", "ida-"))
+        or (tool_name.startswith("mcp_") and not tool_name.startswith("mcp__"))
+    ) and mcp_name:
         return f"ida · {mcp_name}"
     if not tool_name.startswith("mcp__"):
         return tool_name
@@ -1640,6 +1664,9 @@ def _tool_input_html(tool_name: str, tool_input: object) -> str:
         command = tool_input.get("command")
         if tool_name == "Bash" and isinstance(command, str):
             return f"<pre>{_e(command)}</pre>"
+        command_line = tool_input.get("CommandLine")
+        if tool_name == "run_command" and isinstance(command_line, str):
+            return f"<pre>{_e(command_line)}</pre>"
     return _json_block(tool_input, collapsed_label="input")
 
 
@@ -1784,6 +1811,27 @@ _COPILOT_SUPPORTED_RECORD_TYPES = {
 
 def _copilot_record_supported(record: dict[str, Any]) -> bool:
     return record.get("type") in _COPILOT_SUPPORTED_RECORD_TYPES
+
+
+_ANTIGRAVITY_RESULT_STEP_TYPES = {
+    "GENERIC",
+    "VIEW_FILE",
+    "SEARCH_WEB",
+    "LIST_DIRECTORY",
+}
+_ANTIGRAVITY_SUPPORTED_RECORD_TYPES = {
+    "USER_INPUT",
+    "PLANNER_RESPONSE",
+    "ERROR_MESSAGE",
+    "SYSTEM_MESSAGE",
+    "CONVERSATION_HISTORY",
+    "CHECKPOINT",
+    *_ANTIGRAVITY_RESULT_STEP_TYPES,
+}
+
+
+def _antigravity_record_supported(record: dict[str, Any]) -> bool:
+    return record.get("type") in _ANTIGRAVITY_SUPPORTED_RECORD_TYPES
 
 
 def _unsupported_agent_item(
@@ -2492,6 +2540,225 @@ def _copilot_session_totals(records: list[dict]) -> dict[str, Any]:
     return totals
 
 
+_ANTIGRAVITY_USER_REQUEST_RE = re.compile(
+    r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL
+)
+_ANTIGRAVITY_METADATA_TAG_RE = re.compile(
+    r"<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>",
+    re.DOTALL,
+)
+
+
+def _antigravity_user_text(raw: str) -> str:
+    match = _ANTIGRAVITY_USER_REQUEST_RE.search(raw)
+    if match is not None:
+        return match.group(1).strip()
+    return _ANTIGRAVITY_METADATA_TAG_RE.sub("", raw).strip()
+
+
+def _antigravity_decode_args(raw_args: object) -> object:
+    if not isinstance(raw_args, dict):
+        return raw_args
+    decoded: dict[str, Any] = {}
+    for key, value in raw_args.items():
+        if isinstance(value, str) and (
+            (len(value) >= 2 and value[0] == '"' and value[-1] == '"')
+            or (len(value) >= 2 and value[0] in "[{" and value[-1] in "]}")
+            or value in {"true", "false", "null"}
+        ):
+            try:
+                decoded[str(key)] = json.loads(value)
+                continue
+            except json.JSONDecodeError:
+                pass
+        decoded[str(key)] = value
+    return decoded
+
+
+def _antigravity_usage(record: dict[str, Any], model: str) -> dict[str, Any] | None:
+    inp = _as_int(record.get("input_tokens"))
+    out = _as_int(record.get("output_tokens"))
+    cache_read = _as_int(record.get("cache_read_tokens"))
+    cache_write = _as_int(record.get("cache_write_tokens"))
+    if not (inp or out or cache_read or cache_write):
+        return None
+    usage: dict[str, Any] = {
+        "input": inp,
+        "output": out,
+        "cache_read": cache_read,
+        "cache_write": cache_write,
+    }
+    usage["cost"] = _cost_for(model, usage)
+    return usage
+
+
+def _antigravity_items(
+    records: list[dict],
+) -> tuple[list[TranscriptItem], dict[str, str]]:
+    meta: dict[str, str] = {}
+    items: list[TranscriptItem] = []
+
+    index = 0
+    total_records = len(records)
+    while index < total_records:
+        record = records[index]
+        record_type = record.get("type")
+        ts = _parse_ts(record.get("created_at"))
+        if ts is not None and not _antigravity_record_supported(record):
+            items.append(_unsupported_agent_item(record, ts, "antigravity"))
+            index += 1
+            continue
+
+        if record_type == "USER_INPUT":
+            raw_content = record.get("content")
+            if isinstance(raw_content, str):
+                text = _antigravity_user_text(raw_content)
+                if text:
+                    items.append(
+                        TranscriptItem(
+                            ts,
+                            "user",
+                            _message_bubble(
+                                "user", "user", _render_markdownish(text), ts
+                            ),
+                        )
+                    )
+            index += 1
+            continue
+
+        if record_type == "PLANNER_RESPONSE":
+            model = str(record.get("model") or "")
+            record_items: list[TranscriptItem] = []
+
+            thinking = record.get("thinking")
+            if isinstance(thinking, str) and thinking.strip():
+                record_items.append(
+                    TranscriptItem(
+                        ts,
+                        "thinking",
+                        "<details><summary>thinking</summary>"
+                        f'<div class="msg"><div class="text">{_e(thinking.strip())}'
+                        "</div></div></details>",
+                    )
+                )
+
+            content = record.get("content")
+            if isinstance(content, str) and content.strip():
+                record_items.append(
+                    TranscriptItem(
+                        ts,
+                        "assistant",
+                        _message_bubble(
+                            model or "antigravity",
+                            "assistant",
+                            _render_markdownish(content.strip()),
+                            ts,
+                        ),
+                    )
+                )
+
+            tool_calls = record.get("tool_calls")
+            paired_results: list[dict[str, Any]] = []
+            next_index = index + 1
+            if isinstance(tool_calls, list) and tool_calls:
+                while (
+                    next_index < total_records
+                    and len(paired_results) < len(tool_calls)
+                    and records[next_index].get("type")
+                    in _ANTIGRAVITY_RESULT_STEP_TYPES
+                ):
+                    paired_results.append(records[next_index])
+                    next_index += 1
+
+                for call_idx, call in enumerate(tool_calls):
+                    if not isinstance(call, dict):
+                        continue
+                    tool_name = str(call.get("name") or "tool")
+                    args = _antigravity_decode_args(call.get("args"))
+                    if (
+                        tool_name == "call_mcp_tool"
+                        and isinstance(args, dict)
+                        and isinstance(args.get("ServerName"), str)
+                        and isinstance(args.get("ToolName"), str)
+                    ):
+                        tool_name = f"mcp_{args['ServerName']}_{args['ToolName']}"
+                        args = args.get("Arguments")
+                    body_parts = [_tool_input_html(tool_name, args)]
+                    tag = ""
+                    if call_idx < len(paired_results):
+                        result_record = paired_results[call_idx]
+                        result_error = result_record.get("error")
+                        result_content = result_record.get("content")
+                        if result_record.get("status") == "RUNNING":
+                            tag = "backgrounded"
+                        if isinstance(result_error, str) and result_error.strip():
+                            body_parts.append(
+                                _text_block(result_error.strip(), 700, "error")
+                            )
+                        elif isinstance(result_content, str) and result_content.strip():
+                            body_parts.append(
+                                _text_block(result_content.strip(), 700, "result")
+                            )
+                    record_items.append(
+                        TranscriptItem(
+                            ts,
+                            "tool",
+                            _message_bubble(
+                                _tool_display_name(tool_name),
+                                "toolcall",
+                                "".join(body_parts),
+                                ts,
+                                tag,
+                            ),
+                            tool_name=tool_name,
+                        )
+                    )
+
+            error = record.get("error")
+            if isinstance(error, str) and error.strip():
+                record_items.append(
+                    TranscriptItem(
+                        ts,
+                        "status",
+                        _message_bubble(
+                            model or "antigravity",
+                            "assistant",
+                            _text_block(error.strip(), 700, "error"),
+                            ts,
+                            "error",
+                        ),
+                    )
+                )
+
+            usage = _antigravity_usage(record, model)
+            if usage and record_items:
+                record_items[0].usage = usage
+                record_items[0].html += _usage_line(usage)
+            items.extend(record_items)
+            index = next_index
+            continue
+
+        if record_type == "ERROR_MESSAGE":
+            error_text = record.get("error") or record.get("content")
+            if isinstance(error_text, str) and error_text.strip():
+                items.append(
+                    TranscriptItem(
+                        ts,
+                        "status",
+                        _message_bubble(
+                            "system",
+                            "assistant",
+                            _text_block(error_text.strip(), 700, "error"),
+                            ts,
+                            "error",
+                        ),
+                    )
+                )
+        index += 1
+
+    return items, meta
+
+
 def _task_intervals(records: list[dict], kind: str) -> list[tuple[datetime, datetime]]:
     """Estimate active time from each prompt to its last assistant/tool event.
 
@@ -2504,7 +2771,11 @@ def _task_intervals(records: list[dict], kind: str) -> list[tuple[datetime, date
         records = _pi_active_branch_records(records)
     events: list[tuple[datetime, bool]] = []
     for record in records:
-        ts = _parse_ts(record.get("timestamp"))
+        ts = _parse_ts(
+            record.get("created_at")
+            if kind == "antigravity"
+            else record.get("timestamp")
+        )
         if ts is None:
             continue
         if ts.tzinfo is None:
@@ -2561,6 +2832,12 @@ def _task_intervals(records: list[dict], kind: str) -> list[tuple[datetime, date
                 "tool.execution_complete",
                 "model.model_call_success",
                 "model.turn_ended",
+            }
+        elif kind == "antigravity":
+            prompt = record_type == "USER_INPUT"
+            work = record_type in {
+                "PLANNER_RESPONSE",
+                *_ANTIGRAVITY_RESULT_STEP_TYPES,
             }
         if prompt or work:
             events.append((ts, prompt))
@@ -2631,6 +2908,12 @@ def _load_agent_items(
         totals = _copilot_session_totals(records)
     elif kind == "pi":
         items, meta = _pi_items(records)
+        totals = _blank_totals()
+        for item in items:
+            if item.usage:
+                _add_usage(totals, item.usage)
+    elif kind == "antigravity":
+        items, meta = _antigravity_items(records)
         totals = _blank_totals()
         for item in items:
             if item.usage:

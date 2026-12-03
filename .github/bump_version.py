@@ -47,6 +47,7 @@ JSON_FIELDS: dict[str, tuple[tuple[str, ...], ...]] = {
     ".claude-plugin/plugin.json": (("version",),),
     ".codex-plugin/plugin.json": (("version",),),
     ".github/plugin/plugin.json": (("version",),),
+    ".antigravity-plugin/plugin.json": (("version",),),
 }
 MANAGED_FILES = (
     "package.json",
@@ -57,6 +58,7 @@ MANAGED_FILES = (
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
     ".github/plugin/plugin.json",
+    ".antigravity-plugin/plugin.json",
 )
 
 

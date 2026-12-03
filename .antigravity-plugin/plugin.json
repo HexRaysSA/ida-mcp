@@ -1,0 +1,25 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "ida-mcp",
+  "displayName": "Hex-Rays IDA",
+  "version": "20261028.0.3",
+  "description": "Official Hex-Rays IDA Pro MCP server for binary reverse engineering, decompilation, disassembly, and analysis through ida-domain.",
+  "author": {
+    "name": "Hex-Rays",
+    "url": "https://hex-rays.com/"
+  },
+  "homepage": "https://github.com/HexRaysSA/ida-mcp",
+  "repository": "https://github.com/HexRaysSA/ida-mcp",
+  "license": "MIT",
+  "keywords": [
+    "ida",
+    "ida-pro",
+    "reverse-engineering",
+    "mcp"
+  ],
+  "suggestedPrompts": [
+    "Open an IDA database with the ida MCP server.",
+    "Search ida-domain for function APIs.",
+    "Run an IDA analysis query against the current database."
+  ]
+}

@@ -109,3 +109,26 @@ def test_environment_whitelists_match() -> None:
                 if value != interpolation:
                     errors.append(f"{path}: {name} must forward {interpolation!r}")
     assert not errors, "\n".join(errors)
+
+
+def test_antigravity_plugin_configuration_matches_tools() -> None:
+    manifest = json.loads(
+        (ROOT / ".antigravity-plugin/plugin.json").read_text(encoding="utf-8")
+    )
+    assert manifest["name"] == "ida-mcp"
+
+    mcp_config = json.loads((ROOT / "mcp_config.json").read_text(encoding="utf-8"))
+    ida_server = mcp_config["mcpServers"]["ida"]
+    assert ida_server["command"] == "uv"
+    assert "--project" in ida_server["args"]
+    assert "${PLUGIN_ROOT}" in ida_server["args"]
+    assert "--agent=antigravity" in ida_server["args"]
+    assert ida_server["env"] == {"UV_PROJECT_ENVIRONMENT": "${PLUGIN_DATA}/venv"}
+
+    metadata = json.loads(
+        (ROOT / "ida_mcp/mcp_metadata.json").read_text(encoding="utf-8")
+    )
+    advertised_tools = {tool["name"] for tool in metadata["tools/list"]["tools"]}
+    configured_tools = set(ida_server["tools"])
+    assert configured_tools == advertised_tools
+    assert all(entry == {"eager": True} for entry in ida_server["tools"].values())

@@ -1058,3 +1058,25 @@ def test_copilot_native_request_meta_records_session_path(
     session = tool_call_events[0]["session"]
     assert isinstance(session, dict)
     assert session["copilot_session_path"] == "/tmp/copilot-events.jsonl"
+
+
+def test_antigravity_session_path_derived_from_artifacts_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifacts_dir = tmp_path / "brain" / "conv-1"
+    expected = artifacts_dir / ".system_generated" / "logs" / "transcript_full.jsonl"
+
+    monkeypatch.setattr(
+        mcp_api, "_AGENT_SESSION_PATH_FIELD", "antigravity_session_path"
+    )
+    meta = {
+        "antigravity.google/artifacts_dir": str(artifacts_dir),
+        "antigravity.google/conversation_id": "conv-1",
+    }
+
+    fields = mcp_api._session_fields_from_meta(meta)
+    assert fields["antigravity_session_path"] == str(expected)
+
+    monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "claude_session_path")
+    fields = mcp_api._session_fields_from_meta(meta)
+    assert "antigravity_session_path" not in fields
