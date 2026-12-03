@@ -36,6 +36,16 @@ def record(kind: str, event: str, seconds: float) -> dict:
                 }[event]
             },
         )
+    elif kind == "antigravity":
+        return {
+            "step_index": 0,
+            "created_at": ts(seconds).isoformat(),
+            "type": {
+                "prompt": "USER_INPUT",
+                "work": "PLANNER_RESPONSE",
+                "result": "GENERIC",
+            }[event],
+        }
     else:
         result.update(
             type={
@@ -47,7 +57,7 @@ def record(kind: str, event: str, seconds: float) -> dict:
     return result
 
 
-@pytest.mark.parametrize("kind", ["pi", "claude", "codex", "copilot"])
+@pytest.mark.parametrize("kind", ["pi", "claude", "codex", "copilot", "antigravity"])
 def test_excludes_idle_but_counts_long_tools_and_last_answer(kind: str) -> None:
     records = [
         record(kind, "work", -10),  # No prompt: cannot infer a start.

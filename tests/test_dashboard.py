@@ -1164,6 +1164,155 @@ class SemanticSessionTests(unittest.TestCase):
 
             self.assertEqual(len(summaries), 0)
 
+    def test_antigravity_transcript_parsing_and_interleaving(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            transcript = root / "transcript_full.jsonl"
+            records = [
+                {
+                    "step_index": 0,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-12-03T15:47:06Z",
+                    "content": (
+                        "<USER_REQUEST>\nAnalyze ParcelDesk.exe\n</USER_REQUEST>\n"
+                        "<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>"
+                    ),
+                },
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-12-03T15:47:07Z",
+                    "model": "claude-sonnet-5-5-medium",
+                    "input_tokens": 1000,
+                    "cache_read_tokens": 2000,
+                    "output_tokens": 200,
+                    "thinking": "Checking files first",
+                    "content": "Let me inspect the workspace.",
+                    "tool_calls": [
+                        {
+                            "name": "run_command",
+                            "args": {"CommandLine": '"ls -la /tmp/ida-mcp"'},
+                        },
+                        {
+                            "name": "mcp_ida-mcp_ida_open_database",
+                            "args": {"path": '"/tmp/ida-mcp/ParcelDesk.exe"'},
+                        },
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {
+                                "ServerName": '"ida-mcp_ida"',
+                                "ToolName": '"list_databases"',
+                                "Arguments": "{}",
+                            },
+                        },
+                    ],
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-12-03T15:47:08Z",
+                    "content": "ParcelDesk.exe",
+                },
+                {
+                    "step_index": 3,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-12-03T15:47:09Z",
+                    "content": '{"instance_id": "inst-1"}',
+                },
+                {
+                    "step_index": 4,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-12-03T15:47:10Z",
+                    "content": '{"instances": []}',
+                },
+                {
+                    "step_index": 5,
+                    "source": "SYSTEM",
+                    "type": "SYSTEM_MESSAGE",
+                    "status": "DONE",
+                    "created_at": "2026-12-03T15:47:11Z",
+                    "content": "system note",
+                },
+                {
+                    "step_index": 6,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "ERROR",
+                    "created_at": "2026-12-03T15:47:12Z",
+                    "model": "claude-sonnet-5-5-medium",
+                    "input_tokens": 500,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 0,
+                    "error": "response was blocked by content safety filters",
+                },
+            ]
+            transcript.write_text(
+                "".join(json.dumps(r) + "\n" for r in records),
+                encoding="utf-8",
+            )
+
+            items, meta, kind, totals = dashboard._load_agent_items(str(transcript))
+            self.assertEqual(kind, "antigravity")
+            self.assertEqual(meta["model"], "claude-sonnet-5-5-medium")
+            self.assertEqual([it for it in items if it.category == "event"], [])
+            self.assertEqual(totals["input"], 1500)
+            self.assertEqual(totals["cache_read"], 2000)
+            self.assertEqual(totals["output"], 200)
+            self.assertTrue(totals["cost_available"])
+
+            user_items = [it for it in items if it.category == "user"]
+            self.assertEqual(len(user_items), 1)
+            self.assertIn("Analyze ParcelDesk.exe", user_items[0].html)
+            self.assertNotIn("ADDITIONAL_METADATA", user_items[0].html)
+
+            tool_items = [it for it in items if it.category == "tool"]
+            self.assertEqual(
+                [it.tool_name for it in tool_items],
+                [
+                    "run_command",
+                    "mcp_ida-mcp_ida_open_database",
+                    "mcp_ida-mcp_ida_list_databases",
+                ],
+            )
+            self.assertIn("ls -la /tmp/ida-mcp", tool_items[0].html)
+            self.assertIn("ParcelDesk.exe", tool_items[0].html)
+            self.assertEqual(
+                dashboard._mcp_tool_name("mcp_ida-mcp_ida_open_database"),
+                "open_database",
+            )
+            self.assertEqual(
+                dashboard._tool_display_name("mcp_ida-mcp_ida_open_database"),
+                "ida · open_database",
+            )
+            self.assertIsNone(dashboard._mcp_tool_name("mcp_other_search"))
+
+            # Interleaving skips IDA MCP tool calls while keeping run_command.
+            summary = dashboard.SessionSummary(root / "trace.jsonl", "trace", 0)
+            summary.agent_session_refs = {("antigravity", str(transcript))}
+            added_events: list[str] = []
+            with mock.patch.object(dashboard, "_known_agent_sessions", return_value={}):
+                added, unsupported = dashboard._interleave_transcript(
+                    summary,
+                    lambda _ts, html_str: added_events.append(html_str),
+                )
+            self.assertEqual(unsupported, 0)
+            self.assertEqual(added, 5)  # user, thinking, assistant, run_command, error
+            joined = "\n".join(added_events)
+            self.assertIn("run_command", joined)
+            self.assertNotIn("ida · open_database", joined)
+            self.assertNotIn("ida · list_databases", joined)
+            self.assertIn("blocked by content safety filters", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

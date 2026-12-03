@@ -78,6 +78,13 @@ copilot plugin install ida-mcp@HexRaysSA
 copilot plugin update ida-mcp
 ```
 
+#### [Antigravity](https://antigravity.google/)
+
+```bash
+# Install or update plugin
+agy plugin install https://github.com/HexRaysSA/ida-mcp
+```
+
 #### [Pi](https://pi.dev/)
 
 ```bash
