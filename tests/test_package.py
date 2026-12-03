@@ -71,21 +71,21 @@ def test_dashboard_and_logs_also_know_the_legacy_nexus_location() -> None:
 
 def test_environment_whitelists_match() -> None:
     expected = set(mcp.MCP_ENVIRONMENT_VARIABLES)
-    extension = (ROOT / "ida-mcp.ts").read_text(encoding="utf-8")
+    extension = (ROOT / "extension" / "core.ts").read_text(encoding="utf-8")
     matches = re.findall(
         r"^const\s+MCP_ENVIRONMENT_VARIABLES\s*=\s*(\[[^\]]*\])\s*as\s+const\s*;",
         extension,
         re.MULTILINE,
     )
     assert len(matches) == 1, (
-        "ida-mcp.ts: expected one literal MCP_ENVIRONMENT_VARIABLES list"
+        "extension/core.ts: expected one literal MCP_ENVIRONMENT_VARIABLES list"
     )
     names = ast.literal_eval(matches[0])
     assert isinstance(names, list) and all(isinstance(name, str) for name in names), (
-        "ida-mcp.ts: MCP_ENVIRONMENT_VARIABLES must be a list of strings"
+        "extension/core.ts: MCP_ENVIRONMENT_VARIABLES must be a list of strings"
     )
 
-    declarations: dict[str, list[str] | dict[str, str]] = {"ida-mcp.ts": names}
+    declarations: dict[str, list[str] | dict[str, str]] = {"extension/core.ts": names}
     for path, pointer in (
         (".claude-plugin/plugin.json", ("mcpServers", "ida", "env")),
         (".github/plugin/mcp.json", ("mcpServers", "ida", "env")),
