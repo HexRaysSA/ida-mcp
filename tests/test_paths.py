@@ -41,3 +41,9 @@ def test_default_sessions_dirs_deduplicates_when_they_coincide(monkeypatch) -> N
     monkeypatch.setenv("IDA_NEXUS_STATE_DIR", "/tmp/shared-state/mcp")
 
     assert paths.default_sessions_dirs() == (Path("/tmp/shared-state/mcp/sessions"),)
+
+
+def test_hook_links_dir_lives_under_mcp_state_dir(monkeypatch) -> None:
+    monkeypatch.setenv(paths.STATE_DIR_ENVIRONMENT_VARIABLE, "/tmp/custom-mcp-state")
+
+    assert paths.get_hook_links_dir() == Path("/tmp/custom-mcp-state/hook-links")

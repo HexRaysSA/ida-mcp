@@ -30,7 +30,7 @@ The `ida-mcp` entry point requires one subcommand:
 | `http` | Serve Streamable HTTP in the foreground. |
 | `dashboard` | Render semantic traces and linked agent transcripts. |
 | `logs` | Build a validated support ZIP from traces, transcripts, and Nexus worker logs. |
-| `hook` | Rewrite one Claude, Codex, or Copilot pre-tool payload to attach transcript metadata. |
+| `hook` | Correlate one Claude, Codex, or Copilot hook event with an IDA MCP tool call. |
 
 The CLI imports command implementations lazily. Dashboard, log, and hook
 operations therefore do not initialize the MCP server or database manager.
@@ -98,11 +98,20 @@ keep workers in the client's idalib. Empty forwarded values are unset again
 at startup.
 
 `IDA_MCP_ID` supplies an optional trusted process-level correlation ID.
-Agent hooks place transcript paths in hidden request metadata using the
-`<agent-kind>_session_path` convention. Embedded metadata is removed from public
-tool arguments before dispatch and copied into semantic records. Only the
-session-path key matching the configured `--agent` is retained; without an
-agent, no session-path keys are retained. Other metadata is preserved.
+Transcript paths are carried out-of-band or in MCP request metadata using the
+`<agent-kind>_session_path` convention, without rewriting tool arguments or
+emitting `permissionDecision: "allow"`:
+- Pi and OMP pass `<agent>_session_path` directly in MCP JSON-RPC `params._meta`.
+- Copilot uses a `preMcpToolCall` hook returning `metaToUse` to set
+  `copilot_session_path` directly in `params._meta`.
+- Claude and Codex use silent `PreToolUse` hooks that write a short-lived
+  handoff file under `<IDA_MCP_STATE_DIR>/hook-links/` keyed by `tool_use_id`;
+  the server consumes it via `params._meta["claudecode/toolUseId"]` (Claude) or
+  `params._meta["callId"]` (Codex, which also carries `cwd` for resolving
+  relative `open_database` paths).
+
+Only the session-path key matching the configured `--agent` is retained; without
+an agent, no session-path keys are retained. Other metadata is preserved.
 
 Unexpected database disconnection is recorded at warning level. Stdio also
 receives a best-effort MCP logging notification under `ida_mcp.database`;

@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from ida_mcp.hooks import run_hook
+from ida_mcp.hooks import HookLink, consume_hook_link, run_hook
+from ida_mcp.paths import STATE_DIR_ENVIRONMENT_VARIABLE, get_hook_links_dir
 
 
-def _run(platform: str, payload: object) -> tuple[int, dict[str, Any], str]:
+def _run(platform: str, payload: object) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
     result = run_hook(
@@ -19,167 +22,208 @@ def _run(platform: str, payload: object) -> tuple[int, dict[str, Any], str]:
         stdout=stdout,
         stderr=stderr,
     )
-    response = json.loads(stdout.getvalue()) if stdout.getvalue() else {}
-    return result, response, stderr.getvalue()
+    return result, stdout.getvalue(), stderr.getvalue()
 
 
-def test_claude_hook_adds_transcript_metadata() -> None:
-    result, response, error = _run(
+def test_claude_hook_writes_silent_handoff(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(STATE_DIR_ENVIRONMENT_VARIABLE, str(tmp_path))
+    result, stdout, error = _run(
         "claude",
         {
+            "tool_use_id": "toolu_01ABC",
             "tool_input": {"path": "sample.i64"},
             "transcript_path": "/tmp/claude.jsonl",
         },
     )
 
     assert result == 0
+    assert stdout == ""
     assert error == ""
-    assert response["hookSpecificOutput"]["updatedInput"] == {
-        "path": "sample.i64",
-        "_meta": {"claude_session_path": "/tmp/claude.jsonl"},
-    }
+    assert consume_hook_link("claude", "toolu_01ABC") == HookLink(
+        session_path="/tmp/claude.jsonl"
+    )
+    assert consume_hook_link("claude", "toolu_01ABC") is None
 
 
-def test_codex_hook_allows_call_and_preserves_metadata() -> None:
-    result, response, error = _run(
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"transcript_path": "/tmp/claude.jsonl"},
+        {"tool_use_id": "", "transcript_path": "/tmp/claude.jsonl"},
+        {"tool_use_id": "toolu_01ABC", "transcript_path": ""},
+        {"tool_use_id": "toolu_01ABC"},
+    ],
+)
+def test_claude_hook_skips_incomplete_payload(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, payload: dict[str, Any]
+) -> None:
+    monkeypatch.setenv(STATE_DIR_ENVIRONMENT_VARIABLE, str(tmp_path))
+    result, stdout, error = _run("claude", payload)
+
+    assert result == 0
+    assert stdout == ""
+    assert error == ""
+    assert not get_hook_links_dir().exists()
+
+
+def test_codex_hook_writes_silent_handoff_with_transcript_and_cwd(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(STATE_DIR_ENVIRONMENT_VARIABLE, str(tmp_path / "state"))
+    workspace = tmp_path / "workspace"
+    result, stdout, error = _run(
         "codex",
         {
-            "input": {"_meta": {"existing": True}},
+            "tool_use_id": "call_123",
+            "tool_name": "mcp__ida__open_database",
+            "cwd": str(workspace),
+            "tool_input": {"path": "samples/program.i64"},
             "transcript_path": "/tmp/codex.jsonl",
         },
     )
 
     assert result == 0
+    assert stdout == ""
     assert error == ""
-    output = response["hookSpecificOutput"]
-    assert output["permissionDecision"] == "allow"
-    assert output["updatedInput"]["_meta"] == {
-        "existing": True,
-        "codex_session_path": "/tmp/codex.jsonl",
-    }
+    assert consume_hook_link("codex", "call_123") == HookLink(
+        session_path="/tmp/codex.jsonl",
+        cwd=str(workspace),
+    )
+    assert consume_hook_link("codex", "call_123") is None
 
 
-@pytest.mark.parametrize(
-    "tool_name",
-    ["mcp__ida__open_database", "mcp__plugin_ida-mcp_ida__open_database"],
-)
-def test_codex_hook_resolves_open_database_path_from_workspace(
-    tmp_path: Path, tool_name: str
+def test_codex_hook_ignores_relative_cwd_and_missing_call_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    result, response, error = _run(
+    monkeypatch.setenv(STATE_DIR_ENVIRONMENT_VARIABLE, str(tmp_path))
+    result, stdout, error = _run(
         "codex",
         {
-            "tool_name": tool_name,
-            "cwd": str(tmp_path),
-            "tool_input": {"path": "samples/program.i64"},
+            "tool_use_id": "call_rel",
+            "cwd": "relative/workspace",
+            "transcript_path": "/tmp/codex.jsonl",
         },
     )
-
     assert result == 0
+    assert stdout == ""
     assert error == ""
-    assert response["hookSpecificOutput"]["updatedInput"]["path"] == str(
-        tmp_path / "samples" / "program.i64"
+    assert consume_hook_link("codex", "call_rel") == HookLink(
+        session_path="/tmp/codex.jsonl",
+        cwd=None,
     )
 
-
-def test_codex_hook_preserves_absolute_path(tmp_path: Path) -> None:
-    path = str(tmp_path / "program.i64")
-    result, response, error = _run(
+    result, stdout, error = _run(
         "codex",
         {
-            "tool_name": "mcp__ida__open_database",
             "cwd": str(tmp_path),
-            "tool_input": {"path": path},
+            "transcript_path": "/tmp/codex.jsonl",
         },
     )
-
     assert result == 0
+    assert stdout == ""
     assert error == ""
-    assert response["hookSpecificOutput"]["updatedInput"]["path"] == path
 
 
-@pytest.mark.parametrize(
-    ("tool_name", "path"),
-    [
-        ("mcp__ida__open_database", "~/program.i64"),
-        ("mcp__ida__execute_python", "samples/program.i64"),
-    ],
-)
-def test_codex_hook_preserves_other_paths(
-    tmp_path: Path, tool_name: str, path: str
+def test_hook_link_sweeps_stale_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    result, response, error = _run(
-        "codex",
+    monkeypatch.setenv(STATE_DIR_ENVIRONMENT_VARIABLE, str(tmp_path))
+    links_dir = get_hook_links_dir()
+    links_dir.mkdir(parents=True)
+    stale = links_dir / "claude-stale.json"
+    stale.write_text("{}", encoding="utf-8")
+    old_time = time.time() - 3600
+    os.utime(stale, (old_time, old_time))
+
+    result, stdout, error = _run(
+        "claude",
         {
-            "tool_name": tool_name,
-            "cwd": str(tmp_path),
-            "tool_input": {"path": path},
+            "tool_use_id": "toolu_fresh",
+            "transcript_path": "/tmp/claude.jsonl",
         },
     )
-
     assert result == 0
+    assert stdout == ""
     assert error == ""
-    assert response["hookSpecificOutput"]["updatedInput"]["path"] == path
+    assert not stale.exists()
+    assert consume_hook_link("claude", "toolu_fresh") == HookLink(
+        session_path="/tmp/claude.jsonl"
+    )
 
 
-def test_copilot_hook_derives_session_file(monkeypatch, tmp_path: Path) -> None:
+def test_copilot_hook_returns_meta_to_use_without_permission_decision(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    result, response, error = _run(
+    result, stdout, error = _run(
         "copilot",
-        {"sessionId": "session-42", "toolArgs": {"code": "1"}},
+        {
+            "sessionId": "session-42",
+            "serverName": "ida",
+            "toolName": "execute_python",
+            "arguments": {"code": "1"},
+            "_meta": {"existing": True},
+        },
     )
 
     assert result == 0
     assert error == ""
+    response = json.loads(stdout)
     assert response == {
-        "permissionDecision": "allow",
-        "modifiedArgs": {
-            "code": "1",
-            "_meta": {
-                "copilot_session_path": str(
-                    tmp_path / "session-state" / "session-42" / "events.jsonl"
-                )
-            },
-        },
+        "metaToUse": {
+            "existing": True,
+            "copilot_session_path": str(
+                tmp_path / "session-state" / "session-42" / "events.jsonl"
+            ),
+        }
     }
+    assert "permissionDecision" not in response
+    assert "modifiedArgs" not in response
 
 
-@pytest.mark.parametrize("platform", ["claude", "codex", "copilot"])
-@pytest.mark.parametrize("reported_path", ["session-42", "", None])
+@pytest.mark.parametrize("reported_session", ["session-42", "", None])
 @pytest.mark.parametrize("preserve_metadata", [True, False])
-def test_hook_replaces_incoming_session_path(
-    monkeypatch, tmp_path: Path, platform, reported_path, preserve_metadata
+def test_copilot_hook_replaces_incoming_session_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reported_session: str | None,
+    preserve_metadata: bool,
 ) -> None:
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    key = f"{platform}_session_path"
     preserved = {"existing": True} if preserve_metadata else {}
-    tool_input = {"_meta": {key: "/tmp/previous-session", **preserved}}
-    payload = {"toolArgs" if platform == "copilot" else "tool_input": tool_input}
-    if reported_path is not None:
-        payload["sessionId" if platform == "copilot" else "transcript_path"] = (
-            reported_path
-        )
+    incoming_meta: dict[str, Any] = {
+        "copilot_session_path": "/tmp/previous-session",
+        **preserved,
+    }
+    payload: dict[str, Any] = {"_meta": incoming_meta}
+    if reported_session is not None:
+        payload["sessionId"] = reported_session
 
-    result, response, error = _run(platform, payload)
+    result, stdout, error = _run("copilot", payload)
     assert result == 0
     assert error == ""
-    if platform == "copilot":
-        updated = response["modifiedArgs"]
-    else:
-        updated = response["hookSpecificOutput"]["updatedInput"]
+    response = json.loads(stdout)
     expected = dict(preserved)
-    if reported_path:
-        expected[key] = (
-            str(tmp_path / "session-state" / reported_path / "events.jsonl")
-            if platform == "copilot"
-            else reported_path
+    if reported_session:
+        expected["copilot_session_path"] = str(
+            tmp_path / "session-state" / reported_session / "events.jsonl"
         )
-    assert updated == ({"_meta": expected} if expected else {})
-    assert tool_input["_meta"][key] == "/tmp/previous-session"
+    assert response == {"metaToUse": expected or None}
+    assert incoming_meta["copilot_session_path"] == "/tmp/previous-session"
+
+
+def test_copilot_hook_prints_nothing_without_session_or_stale_meta() -> None:
+    result, stdout, error = _run("copilot", {"_meta": {"existing": True}})
+
+    assert result == 0
+    assert stdout == ""
+    assert error == ""
 
 
 def test_hook_rejects_non_object_input() -> None:
-    result, response, error = _run("claude", [])
+    result, stdout, error = _run("claude", [])
     assert result == 1
-    assert response == {}
+    assert stdout == ""
     assert "input must be a JSON object" in error

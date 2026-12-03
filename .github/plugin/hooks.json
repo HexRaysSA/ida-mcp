@@ -1,9 +1,9 @@
 {
   "version": 1,
   "hooks": {
-    "preToolUse": [
+    "preMcpToolCall": [
       {
-        "matcher": "ida-.*",
+        "matcher": "ida/.*",
         "type": "command",
         "exec": "uv",
         "args": [

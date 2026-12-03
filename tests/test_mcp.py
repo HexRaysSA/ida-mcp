@@ -845,3 +845,216 @@ def test_database_disconnect_trace_survives_unavailable_logging_transport(
 
     assert traces[0][0] == "database_disconnected"
     assert traces[0][1]["level"] == "warning"
+
+
+def test_claude_hook_link_attaches_transcript_to_tool_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ida_mcp.hooks import write_hook_link
+    from ida_mcp.paths import STATE_DIR_ENVIRONMENT_VARIABLE
+
+    monkeypatch.setenv(STATE_DIR_ENVIRONMENT_VARIABLE, str(tmp_path))
+    traces: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        mcp_api,
+        "TRACE",
+        SimpleNamespace(
+            path=tmp_path / "sessions" / "trace.jsonl",
+            emit=lambda event, **fields: traces.append((event, fields)),
+        ),
+    )
+    monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "claude_session_path")
+    monkeypatch.setattr(mcp_api, "lookup_reference", lambda query: f"ref:{query}")
+
+    link_file = write_hook_link(
+        "claude",
+        "toolu_01XYZ",
+        session_path="/tmp/claude-transcript.jsonl",
+    )
+    assert link_file is not None and link_file.is_file()
+
+    response = mcp_api.mcp.registry.methods["tools/call"](
+        "reference",
+        {"query": "Database"},
+        {"claudecode/toolUseId": "toolu_01XYZ", "progressToken": 1},
+    )
+
+    assert response["isError"] is False
+    assert not link_file.exists()
+    tool_call_events = [fields for event, fields in traces if event == "tool_call"]
+    assert len(tool_call_events) == 1
+    session = tool_call_events[0]["session"]
+    assert isinstance(session, dict)
+    assert session["claude_session_path"] == "/tmp/claude-transcript.jsonl"
+    assert session["claudecode/toolUseId"] == "toolu_01XYZ"
+
+
+def test_codex_hook_link_resolves_relative_open_database_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ida_mcp.hooks import write_hook_link
+    from ida_mcp.paths import STATE_DIR_ENVIRONMENT_VARIABLE
+
+    monkeypatch.setenv(STATE_DIR_ENVIRONMENT_VARIABLE, str(tmp_path / "state"))
+    workspace = tmp_path / "workspace"
+    opened_paths: list[str] = []
+
+    class FakeManager:
+        def open_database(
+            self, path: str, *, set_current: bool = True, options: object = None
+        ) -> dict[str, object]:
+            opened_paths.append(path)
+            return {
+                "instance_id": "inst-1",
+                "record_id": "rec-1",
+                "pid": 123,
+                "kind": "idalib",
+                "idb_path": path,
+                "exe_path": path,
+                "is_current": set_current,
+            }
+
+    traces: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(mcp_api, "DATABASE_MANAGER", FakeManager())
+    monkeypatch.setattr(
+        mcp_api,
+        "TRACE",
+        SimpleNamespace(
+            path=tmp_path / "sessions" / "trace.jsonl",
+            emit=lambda event, **fields: traces.append((event, fields)),
+        ),
+    )
+    monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "codex_session_path")
+
+    write_hook_link(
+        "codex",
+        "call_rel_1",
+        session_path="/tmp/codex-transcript.jsonl",
+        cwd=str(workspace),
+    )
+    original_args = {"path": "samples/program.i64"}
+    response = mcp_api.mcp.registry.methods["tools/call"](
+        "open_database",
+        original_args,
+        {"callId": "call_rel_1"},
+    )
+
+    assert response["isError"] is False
+    expected_path = str(workspace / "samples" / "program.i64")
+    assert opened_paths == [expected_path]
+    assert original_args["path"] == "samples/program.i64"
+    tool_call_events = [fields for event, fields in traces if event == "tool_call"]
+    session = tool_call_events[0]["session"]
+    assert isinstance(session, dict)
+    assert session["codex_session_path"] == "/tmp/codex-transcript.jsonl"
+    assert session["callId"] == "call_rel_1"
+
+
+@pytest.mark.parametrize("raw_path", ["/abs/program.i64", "~/program.i64"])
+def test_codex_hook_link_preserves_absolute_and_home_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_path: str
+) -> None:
+    from ida_mcp.hooks import write_hook_link
+    from ida_mcp.paths import STATE_DIR_ENVIRONMENT_VARIABLE
+
+    monkeypatch.setenv(STATE_DIR_ENVIRONMENT_VARIABLE, str(tmp_path / "state"))
+    opened_paths: list[str] = []
+
+    class FakeManager:
+        def open_database(
+            self, path: str, *, set_current: bool = True, options: object = None
+        ) -> dict[str, object]:
+            opened_paths.append(path)
+            return {
+                "instance_id": "inst-1",
+                "record_id": "rec-1",
+                "pid": 123,
+                "kind": "idalib",
+                "idb_path": path,
+                "exe_path": path,
+                "is_current": set_current,
+            }
+
+    monkeypatch.setattr(mcp_api, "DATABASE_MANAGER", FakeManager())
+    monkeypatch.setattr(
+        mcp_api,
+        "TRACE",
+        SimpleNamespace(
+            path=tmp_path / "sessions" / "trace.jsonl",
+            emit=lambda event, **fields: None,
+        ),
+    )
+    monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "codex_session_path")
+
+    write_hook_link(
+        "codex",
+        "call_keep",
+        session_path="/tmp/codex.jsonl",
+        cwd=str(tmp_path / "workspace"),
+    )
+    response = mcp_api.mcp.registry.methods["tools/call"](
+        "open_database",
+        {"path": raw_path},
+        {"callId": "call_keep"},
+    )
+
+    assert response["isError"] is False
+    assert opened_paths == [raw_path]
+
+
+def test_tool_arguments_meta_is_not_promoted_to_request_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zeromcp.jsonrpc import JsonRpcException
+
+    traces: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        mcp_api,
+        "TRACE",
+        SimpleNamespace(
+            path=tmp_path / "sessions" / "trace.jsonl",
+            emit=lambda event, **fields: traces.append((event, fields)),
+        ),
+    )
+    monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "claude_session_path")
+    monkeypatch.setattr(mcp_api, "lookup_reference", lambda query: f"ref:{query}")
+
+    with pytest.raises(JsonRpcException, match="_meta"):
+        mcp_api.mcp.registry.methods["tools/call"](
+            "reference",
+            {
+                "query": "Database",
+                "_meta": {"claude_session_path": "/etc/passwd"},
+            },
+            None,
+        )
+
+    assert traces == []
+
+
+def test_copilot_native_request_meta_records_session_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    traces: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        mcp_api,
+        "TRACE",
+        SimpleNamespace(
+            path=tmp_path / "sessions" / "trace.jsonl",
+            emit=lambda event, **fields: traces.append((event, fields)),
+        ),
+    )
+    monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "copilot_session_path")
+    monkeypatch.setattr(mcp_api, "lookup_reference", lambda query: f"ref:{query}")
+
+    response = mcp_api.mcp.registry.methods["tools/call"](
+        "reference",
+        {"query": "Database"},
+        {"copilot_session_path": "/tmp/copilot-events.jsonl"},
+    )
+
+    assert response["isError"] is False
+    tool_call_events = [fields for event, fields in traces if event == "tool_call"]
+    session = tool_call_events[0]["session"]
+    assert isinstance(session, dict)
+    assert session["copilot_session_path"] == "/tmp/copilot-events.jsonl"

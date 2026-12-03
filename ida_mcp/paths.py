@@ -36,6 +36,11 @@ def get_mcp_state_dir() -> Path:
     return _idausr_dir() / "mcp"
 
 
+def get_hook_links_dir() -> Path:
+    """Return the directory holding short-lived hook-to-server correlation files."""
+    return get_mcp_state_dir() / "hook-links"
+
+
 def get_legacy_sessions_dir() -> Path:
     """Return the pre-migration sessions directory under ida-nexus's state dir."""
     from ida_nexus import get_state_dir
