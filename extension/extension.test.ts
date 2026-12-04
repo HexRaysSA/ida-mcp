@@ -1,18 +1,47 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { dirname, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import idaMcp from "./ida-mcp.ts";
+import { MAX_OUTPUT_BYTES, truncateOutput } from "./core.ts";
+import { settings as ompSettings } from "./test-stubs/omp.ts";
+
+// Neither host's packages are installed: each entry point is loaded against a
+// stub of the host modules it imports.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const host = specifier.startsWith("@earendil-works/")
+      ? "pi"
+      : specifier.startsWith("@oh-my-pi/")
+        ? "omp"
+        : undefined;
+    if (!host) return nextResolve(specifier, context);
+    return {
+      url: new URL(`./test-stubs/${host}.ts`, import.meta.url).href,
+      shortCircuit: true,
+    };
+  },
+});
+type Factory = (pi: never) => void;
+const factories: Record<"pi" | "omp", Factory> = {
+  pi: (await import("./pi.ts")).default,
+  omp: (await import("./omp.ts")).default,
+};
 
 type Handler = (...args: unknown[]) => unknown;
 type Tool = {
   name: string;
   loadMode?: string;
+  renderCall: (...args: unknown[]) => { render(width: number): string[] };
   execute: (...args: unknown[]) => Promise<unknown>;
+};
+
+const theme = {
+  fg: (_color: string, text: string) => text,
+  bold: (text: string) => text,
 };
 
 function createHost(kind: "pi" | "omp" = "pi", discoverable = false) {
@@ -21,7 +50,7 @@ function createHost(kind: "pi" | "omp" = "pi", discoverable = false) {
   const status: { type: string; error?: string }[] = [];
   let widgetCalls = 0;
   const pi = {
-    ...(kind === "omp" ? { arktype: {}, zod: {} } : {}),
+    pi: { settings: {} },
     events: {
       emit(_channel: string, data: (typeof status)[number]) {
         status.push(data);
@@ -37,7 +66,7 @@ function createHost(kind: "pi" | "omp" = "pi", discoverable = false) {
     registerTool(tool: Tool) {
       tools.set(tool.name, tool);
     },
-  } as unknown as ExtensionAPI;
+  };
   const ctx = {
     cwd: resolve("agent-workspace"),
     ui: {
@@ -47,7 +76,7 @@ function createHost(kind: "pi" | "omp" = "pi", discoverable = false) {
     },
     sessionManager: { getSessionFile: () => undefined },
   };
-  idaMcp(pi);
+  factories[kind](pi as never);
   return {
     tools,
     status,
@@ -114,7 +143,7 @@ for (const [kind, discoverable] of [
     await new Promise<void>((done) => setImmediate(done));
     assert.equal(mcp.connect.mock.callCount(), 0);
     assert.equal(host.widgetCalls, 0);
-    assert.deepEqual(host.status, []);
+    assert.equal(host.status.length, 0);
     if (kind === "omp") {
       assert.equal(
         host.tools.get("ida_reference")?.loadMode,
@@ -256,7 +285,7 @@ test("open_database resolves paths from the agent workspace", async (t) => {
   await host.execute("open_database", { path: absolutePath });
   await host.execute("open_database", { path: "~/binary.elf" });
   assert.deepEqual(
-    mcp.callTool.mock.calls.map((call) => call.arguments[0].arguments),
+    mcp.callTool.mock.calls.map((call) => call.arguments[0]!.arguments),
     [
       { path: resolve(host.ctx.cwd, "tests/crackme03.elf") },
       { path: absolutePath },
@@ -264,4 +293,95 @@ test("open_database resolves paths from the agent workspace", async (t) => {
     ],
   );
   assert.deepEqual(relativeArgs, { path: "tests/crackme03.elf" });
+});
+
+test("execute_python previews expand in each host's renderer signature", async () => {
+  const args = {
+    code: Array.from({ length: 12 }, (_, i) => `line${i}`).join("\n"),
+  };
+  for (const kind of ["pi", "omp"] as const) {
+    const host = createHost(kind);
+    host.start();
+    const render = (expanded: boolean) => {
+      const tool = host.tools.get("ida_execute_python")!;
+      // Pi: (args, theme, context). OMP: (args, options, theme).
+      const view =
+        kind === "pi"
+          ? tool.renderCall(args, theme, { expanded })
+          : tool.renderCall(args, { expanded }, theme);
+      return view.render(80);
+    };
+    const collapsed = render(false);
+    assert.ok(collapsed.includes("line9") && !collapsed.includes("line10"));
+    assert.match(collapsed.at(-1)!, /2 more lines.*app\.tools\.expand/);
+    assert.ok(render(true).includes("line11"), kind);
+    await host.shutdown();
+  }
+});
+
+test("omp wraps rows to the view width", async () => {
+  // The helpers load asynchronously after the factory returns.
+  const host = createHost("omp");
+  await new Promise<void>((done) => setImmediate(done));
+  host.start();
+  const rows = host.tools
+    .get("ida_reference")!
+    .renderCall({ query: "x".repeat(30) }, { expanded: false }, theme)
+    .render(20);
+  assert.ok(rows.every((row) => row.length <= 20));
+  assert.ok(rows.includes(""), "blank separator rows survive wrapping");
+  await host.shutdown();
+});
+
+test("omp turns off the built-in disassembler unless the user chose one", async () => {
+  const settle = () => new Promise<void>((done) => setImmediate(done));
+  ompSettings.overrides.length = 0;
+  createHost("omp");
+  await settle();
+  assert.deepEqual(ompSettings.overrides, [["disassembler.backend", "none"]]);
+
+  ompSettings.overrides.length = 0;
+  ompSettings.configured = true;
+  createHost("omp");
+  await settle();
+  ompSettings.configured = false;
+  assert.deepEqual(ompSettings.overrides, []);
+});
+
+test("long output is cut at a line boundary and saved in full", async (t) => {
+  assert.deepEqual(truncateOutput("a\nb"), {
+    content: "a\nb",
+    truncated: false,
+  });
+  assert.deepEqual(truncateOutput("a\nb\nc", 2), {
+    content: "a\nb",
+    truncated: true,
+  });
+  assert.deepEqual(truncateOutput("aaaa\nbbbb", 10, 6), {
+    content: "aaaa",
+    truncated: true,
+  });
+  // An oversized first line is cut without splitting a character.
+  assert.deepEqual(truncateOutput("ééé", 10, 3), {
+    content: "é",
+    truncated: true,
+  });
+
+  const mcp = mockMcp(t);
+  const full = `${"x".repeat(MAX_OUTPUT_BYTES)}\ntail`;
+  mcp.callTool.mock.mockImplementation(async () => ({
+    content: [{ type: "text", text: full }],
+  }));
+  const host = createHost();
+  t.after(() => host.shutdown());
+  host.start();
+  const result = (await host.execute("list_databases")) as {
+    content: { text: string }[];
+    details: { fullOutputPath: string };
+  };
+  t.after(() =>
+    rm(dirname(result.details.fullOutputPath), { recursive: true }),
+  );
+  assert.match(result.content[0].text, /^x+\n\n\[Output truncated to /);
+  assert.equal(await readFile(result.details.fullOutputPath, "utf8"), full);
 });
