@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ida_mcp import dashboard
+from ida_mcp import dashboard, opencode
 from ida_mcp.logs import (
     ARCHIVE_FORMAT,
     ARCHIVE_SCHEMA,
@@ -173,6 +173,48 @@ def test_consumers_follow_only_configured_agent(
     with open_log_archive(output) as view, _dashboard_archive(view):
         summary = dashboard._scan_sessions()[0]
         assert set(summary.agent_sessions) == set(expected)
+
+
+def test_opencode_session_export_and_offline_dashboard(tmp_path, monkeypatch):
+    session = tmp_path / "sessions" / "semantic.jsonl"
+    records = _semantic_records("test")
+    records[0]["agent"] = "opencode"
+    records[1]["session"] = {"ai.opencode/sessionID": "ses_test"}
+    _write_jsonl(session, records)
+    monkeypatch.setattr(dashboard, "SESSIONS_DIRS", [session.parent])
+    key = "opencode:ses_test"
+    data = {
+        "info": {"id": "ses_test", "title": "Test"},
+        "messages": [
+            {"type": "user", "text": "Test transcript", "time": {"created": 1234}}
+        ],
+    }
+    monkeypatch.setattr(
+        opencode, "export_session", lambda ref: data if ref == key else None
+    )
+    page = dashboard.render_agent_session(key)
+    assert page is not None and "Test transcript" in page
+    output = tmp_path / "logs.zip"
+    assert (
+        create_log_archive(
+            output, [session], logs_dir=tmp_path / "logs"
+        ).agent_session_count
+        == 1
+    )
+    with open_log_archive(output) as view, _dashboard_archive(view):
+        monkeypatch.setattr(
+            opencode, "export_session", lambda ref: pytest.fail("live export from ZIP")
+        )
+        page = dashboard.render_agent_session(key)
+        assert page is not None and "Test transcript" in page
+    monkeypatch.setattr(opencode, "export_session", lambda ref: None)
+    page = dashboard.render_agent_session(key)
+    assert page is not None and "unavailable" in page
+    result = create_log_archive(
+        output, [session], logs_dir=tmp_path / "logs", overwrite=True
+    )
+    assert result.session_count == 1
+    assert result.missing_agent_sessions[0].recorded_path == key
 
 
 class LogArchiveTests(unittest.TestCase):

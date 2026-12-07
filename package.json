@@ -12,10 +12,18 @@
     "mcp"
   ],
   "repository": "https://github.com/HexRaysSA/ida-mcp.git",
+  "exports": {
+    ".": "./extension/opencode.ts",
+    "./tui": "./extension/opencode-tui.ts",
+    "./rpc": "./extension/opencode-rpc.ts"
+  },
   "files": [
     "extension/core.ts",
     "extension/pi.ts",
     "extension/omp.ts",
+    "extension/opencode.ts",
+    "extension/opencode-tui.ts",
+    "extension/opencode-rpc.ts",
     "ida-plugin.json",
     "ida_mcp_plugin.py",
     "ida_mcp/*.py",
@@ -40,6 +48,7 @@
     "@hono/node-server": "2.0.11"
   },
   "devDependencies": {
+    "@opencode/plugin": "~2.4.2",
     "@types/node": "^22.20.1",
     "typescript": "^5.9.3"
   },

@@ -103,6 +103,20 @@ omp plugin install github:HexRaysSA/ida-mcp#latest
 omp plugin upgrade
 ```
 
+#### [OpenCode](https://opencode.ai/)
+
+With OpenCode v2.4.2 or later:
+
+```bash
+opencode plugin add "github:HexRaysSA/ida-mcp#latest"
+opencode plugin update "github:HexRaysSA/ida-mcp#latest"
+```
+
+In the terminal UI, `/ida status` shows the current session's connection state.
+`/ida check` starts or checks its MCP client without opening a database. The six
+`ida_` tools are provided by the plugin and do not require a `/mcps` entry.
+Each chat has its own current database and leases; chats may open the same database.
+
 #### Other agents
 
 Configure a regular stdio MCP server in your MCP JSON configuration:

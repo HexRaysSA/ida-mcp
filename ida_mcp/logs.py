@@ -21,6 +21,7 @@ from typing import Any
 
 from ida_nexus import get_state_dir
 
+from ida_mcp import opencode
 from ida_mcp.paths import default_sessions_dirs, get_mcp_state_dir
 
 ARCHIVE_FORMAT = "ida-mcp-logs"
@@ -214,6 +215,11 @@ def iter_agent_session_paths(
         session = record.get("session")
         if not isinstance(session, dict):
             continue
+        if agent == "opencode":
+            reference = opencode.session_ref(session.get("ai.opencode/sessionID"))
+            if reference:
+                yield agent, reference
+            continue
         value = session.get(f"{agent}{_AGENT_SESSION_PATH_SUFFIX}")
         if isinstance(value, str) and value:
             yield agent, value
@@ -226,7 +232,8 @@ def _agent_references(path: Path) -> list[_AgentReference]:
         if (kind, value) in seen:
             continue
         seen.add((kind, value))
-        references.append(_AgentReference(kind, value, _find_agent_file(value, path)))
+        source = None if kind == "opencode" else _find_agent_file(value, path)
+        references.append(_AgentReference(kind, value, source))
 
     # OMP stores delegated sessions beside ``parent.jsonl`` in
     # ``parent/*.jsonl``. Include the whole delegation group, including agents
@@ -383,15 +390,6 @@ def create_log_archive(
     if output in agents:
         raise LogArchiveError("output path cannot be a linked agent session")
 
-    missing = tuple(
-        MissingAgentSession(
-            session.source_path, reference.kind, reference.recorded_path
-        )
-        for session in session_sources
-        for reference in session.agent_sessions
-        if reference.source_path is None
-    )
-
     temporary = output.parent / f".{output.name}.tmp-{uuid.uuid4().hex}"
     file_entries: list[dict[str, Any]] = []
     try:
@@ -425,6 +423,35 @@ def create_log_archive(
                         "sha256": digest,
                     }
                 )
+            # OpenCode has session IDs, not transcript files. Export each
+            # referenced session once, including when several traces share it.
+            exports: dict[str, str | None] = {}
+            for session in session_sources:
+                for reference in session.agent_sessions:
+                    if reference.kind != "opencode":
+                        continue
+                    key = reference.recorded_path
+                    if key not in exports:
+                        data = opencode.export_session(key)
+                        exports[key] = None
+                        if data is not None:
+                            member = f"agent-sessions/opencode-{key.removeprefix('opencode:')}.json"
+                            payload = json.dumps(data, ensure_ascii=False).encode(
+                                "utf-8"
+                            )
+                            archive.writestr(_zip_info(member), payload)
+                            file_entries.append(
+                                {
+                                    "kind": "agent_session",
+                                    "agent": "opencode",
+                                    "source_path": key,
+                                    "archive_path": member,
+                                    "size": len(payload),
+                                    "sha256": hashlib.sha256(payload).hexdigest(),
+                                }
+                            )
+                            exports[key] = member
+                    reference.archive_path = exports[key]
             # Operational logs are carried under logs/ as-is. They are not
             # dashboard data and do not need original-path entries in the TOC.
             for source, archive_path in operational_logs:
@@ -451,6 +478,8 @@ def create_log_archive(
                                 "source_path": (
                                     str(reference.source_path)
                                     if reference.source_path is not None
+                                    else reference.recorded_path
+                                    if reference.archive_path
                                     else None
                                 ),
                                 "archive_path": reference.archive_path,
@@ -482,9 +511,16 @@ def create_log_archive(
     return LogArchiveResult(
         output,
         len(session_sources),
-        len(agents),
+        sum(entry["kind"] == "agent_session" for entry in file_entries),
         len(operational_logs),
-        missing,
+        tuple(
+            MissingAgentSession(
+                session.source_path, reference.kind, reference.recorded_path
+            )
+            for session in session_sources
+            for reference in session.agent_sessions
+            if reference.archive_path is None
+        ),
     )
 
 

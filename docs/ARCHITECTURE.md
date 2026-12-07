@@ -35,12 +35,18 @@ The `ida-mcp` entry point requires one subcommand:
 The CLI imports command implementations lazily. Dashboard, log, and hook
 operations therefore do not initialize the MCP server or database manager.
 
-The Pi/OMP extension registers tools synchronously during `session_start` from
-the packaged `ida_mcp/mcp_metadata.json` schema. It imports the MCP SDK and starts
+The Pi/OMP extensions register tools during `session_start`; the OpenCode v2
+plugin registers them in a server-side tool transform during setup. All three
+use the packaged `ida_mcp/mcp_metadata.json` schema. The shared bridge imports the MCP SDK and starts
 the server lazily on the first tool execution, then lists live tools to retain
 SDK output validation. The packaged schema is also the live metadata test's
 golden snapshot; intentional metadata changes regenerate it with
 `IDA_MCP_UPDATE_SNAPSHOTS=1 uv run pytest tests/test_tool_metadata.py`.
+
+OpenCode holds a separate bridge per chat session ID, even within one project.
+The terminal UI calls the server plugin via RPC: `/ida status` is passive and
+`/ida check` starts the same session client and verifies the live catalog.
+Session deletion, moving out of the location, and plugin unload release the client.
 
 ## Tool and database model
 
@@ -102,6 +108,9 @@ Transcript paths are carried out-of-band or in MCP request metadata using the
 `<agent-kind>_session_path` convention, without rewriting tool arguments or
 emitting `permissionDecision: "allow"`:
 - Pi and OMP pass `<agent>_session_path` directly in MCP JSON-RPC `params._meta`.
+- OpenCode passes `ai.opencode/sessionID` in `params._meta`. The dashboard
+  and support archive resolve this ID via `opencode session export` when a
+  transcript is requested. An archived transcript is readable offline.
 - Antigravity passes `antigravity.google/artifacts_dir` natively in `params._meta`,
   from which the server derives `antigravity_session_path`
   (`<artifacts_dir>/.system_generated/logs/transcript_full.jsonl`) without a hook.

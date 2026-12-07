@@ -1,6 +1,5 @@
-// Host-neutral half of the Pi and oh-my-pi extensions: the MCP server process,
-// its lazy startup and shutdown, and the conversion of MCP results. It must not
-// import from either host; pi.ts and omp.ts own everything host-specific.
+// Host-neutral half of the agent extensions: the MCP server process,
+// its lazy startup and shutdown, and the conversion of MCP results.
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -37,7 +36,7 @@ const MCP_ENVIRONMENT_VARIABLES = [
   "IDA_MCP_IDLE_TIMEOUT",
 ] as const;
 
-export type IdaAgent = "pi" | "omp";
+export type IdaAgent = "pi" | "omp" | "opencode";
 export type IdaStatus = "starting" | "ready" | "error";
 
 export type IdaContent =
@@ -52,7 +51,8 @@ export interface IdaToolResult {
 /** The part of a host's tool execution context the MCP bridge reads. */
 export interface IdaToolContext {
   cwd: string;
-  sessionManager: { getSessionFile(): string | undefined };
+  sessionManager?: { getSessionFile(): string | undefined };
+  sessionID?: string;
 }
 
 export interface IdaTool {
@@ -137,6 +137,8 @@ export interface IdaMcpOptions<Ctx extends IdaToolContext> {
 export interface IdaMcp<Ctx extends IdaToolContext> {
   /** Begin a host session. False when one is already running. */
   startSession(): boolean;
+  /** Connect and discover tools without invoking an IDA operation. */
+  check(ctx: Ctx): Promise<void>;
   /** Call a tool, starting the server on the session's first call. */
   call(
     tool: IdaTool,
@@ -156,7 +158,25 @@ export function createIdaMcp<Ctx extends IdaToolContext>({
   const sessionPathField = `${agent}_session_path`;
   let client: Client | undefined;
   let startupPromise: Promise<Client> | undefined;
+  let ready = false;
   let session: object | undefined;
+
+  const readyDetails = (
+    connected: Client,
+    catalog: ListToolsResult,
+  ): string[] => {
+    if (agent !== "opencode") return [];
+    const names = new Set(catalog.tools.map(({ name }) => name));
+    const missing = IDA_TOOLS.filter(({ mcpName }) => !names.has(mcpName));
+    if (missing.length) {
+      throw new Error(
+        `Server is missing tools: ${missing.map(({ mcpName }) => mcpName).join(", ")}`,
+      );
+    }
+    return [
+      `Server ${connected.getServerVersion()?.version ?? "unknown"}, ${names.size} tools`,
+    ];
+  };
 
   const startMcp = async (ctx: Ctx): Promise<Client> => {
     const currentSession = session;
@@ -198,12 +218,26 @@ export function createIdaMcp<Ctx extends IdaToolContext>({
 
       await next.connect(transport);
       // Discovery also installs the SDK's structured-output validators.
-      await next.listTools();
+      const catalog = await next.listTools();
       if (session !== currentSession || client !== next)
         throw new Error("The Hex-Rays IDA MCP session ended during startup");
       captureStderr = false;
       capturedStderr = "";
-      showStatus(ctx, "ready", []);
+      const details = readyDetails(next, catalog);
+      if (agent === "opencode") {
+        const connected = next;
+        connected.onclose = () => {
+          if (client !== connected) return;
+          client = undefined;
+          startupPromise = undefined;
+          ready = false;
+          showStatus(ctx, "error", [
+            "Server disconnected. Run /ida check to reconnect.",
+          ]);
+        };
+      }
+      ready = true;
+      showStatus(ctx, "ready", details);
       return next;
     } catch (error) {
       if (client === next) client = undefined;
@@ -224,6 +258,7 @@ export function createIdaMcp<Ctx extends IdaToolContext>({
     }
   };
 
+  const connect = (ctx: Ctx) => (startupPromise ??= startMcp(ctx));
   return {
     startSession() {
       if (session) return false;
@@ -231,16 +266,33 @@ export function createIdaMcp<Ctx extends IdaToolContext>({
       return true;
     },
 
+    async check(ctx) {
+      if (!session)
+        throw new Error("The Hex-Rays IDA MCP session is not running");
+      if (!ready || !client) {
+        await connect(ctx);
+        return;
+      }
+      const active = client;
+      try {
+        const details = readyDetails(active, await active.listTools());
+        if (client === active) showStatus(ctx, "ready", details);
+      } catch (error) {
+        if (client === active) showStatus(ctx, "error", [String(error)]);
+        throw error;
+      }
+    },
+
     async call(tool, params, signal, onProgress, ctx) {
       signal?.throwIfAborted();
       if (!session)
         throw new Error("The Hex-Rays IDA MCP session is not running");
-      const active = await (startupPromise ??= startMcp(ctx));
+      const active = await connect(ctx);
       signal?.throwIfAborted();
       if (client !== active)
         throw new Error("The Hex-Rays IDA MCP session has ended");
 
-      const sessionPath = ctx.sessionManager.getSessionFile();
+      const sessionPath = ctx.sessionManager?.getSessionFile();
       const path = params.path;
       // The MCP server runs from PACKAGE_ROOT; agent paths use ctx.cwd.
       // Leave home paths for Nexus to expand on the server side.
@@ -256,9 +308,11 @@ export function createIdaMcp<Ctx extends IdaToolContext>({
         {
           name: tool.mcpName,
           arguments: forwardedArgs,
-          ...(sessionPath
-            ? { _meta: { [sessionPathField]: sessionPath } }
-            : {}),
+          ...(ctx.sessionID
+            ? { _meta: { "ai.opencode/sessionID": ctx.sessionID } }
+            : sessionPath
+              ? { _meta: { [sessionPathField]: sessionPath } }
+              : {}),
         },
         undefined,
         {
@@ -314,7 +368,10 @@ export function createIdaMcp<Ctx extends IdaToolContext>({
 
       if (result.isError) throw new Error(text || `${tool.mcpName} failed`);
       return {
-        content: [...(text ? [{ type: "text" as const, text }] : []), ...images],
+        content: [
+          ...(text ? [{ type: "text" as const, text }] : []),
+          ...images,
+        ],
         details: fullOutputPath ? { fullOutputPath } : {},
       };
     },
@@ -324,6 +381,7 @@ export function createIdaMcp<Ctx extends IdaToolContext>({
       const active = client;
       client = undefined;
       startupPromise = undefined;
+      ready = false;
       // The host caps shutdown handlers at 2s; a stuck MCP pipe must not
       // outlive the session as an orphaned server process. Bound the close
       // so a hung transport always settles inside the budget. The timer

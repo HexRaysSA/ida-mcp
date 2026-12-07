@@ -24,6 +24,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
+from ida_mcp import opencode
 from ida_mcp.logs import (
     LogArchiveError,
     iter_agent_session_paths,
@@ -414,7 +415,7 @@ def _summarize_session(
     for kind, session_path in iter_agent_session_paths(records):
         if agent_transcript is not None:
             session_path = str(agent_transcript)
-        else:
+        elif kind != "opencode" or ARCHIVE_PATH is not None:
             session_path = _resolve_agent_session_path(session_path, path)
         summary.agent_sessions[kind] = session_path
         summary.agent_session_refs.add((kind, session_path))
@@ -2868,6 +2869,76 @@ _AgentItemsResult = tuple[
 _AGENT_ITEMS_CACHE: dict[str, tuple[int, int, _AgentItemsResult]] = {}
 
 
+def _opencode_items(data: dict[str, Any]) -> _AgentItemsResult:
+    items: list[TranscriptItem] = []
+    info = data.get("info", {})
+    meta = {"Session": str(info.get("id", "")), "Title": str(info.get("title", ""))}
+    for msg in data.get("messages", []):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("type")
+        created = msg.get("time", {}).get("created")
+        try:
+            ts = (
+                datetime.fromtimestamp(created / 1000, UTC)
+                if isinstance(created, (int, float))
+                else None
+            )
+        except (OverflowError, OSError, ValueError):
+            ts = None
+        if role == "user":
+            body = _render_markdownish(str(msg.get("text", "")))
+            items.append(
+                TranscriptItem(ts, "user", _message_bubble("user", "user", body, ts))
+            )
+        elif role == "assistant":
+            for part in msg.get("content", []):
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "tool":
+                    name = str(part.get("name", "tool"))
+                    state = part.get("state", {})
+                    body = _tool_input_html(name, state.get("input"))
+                    output = _tool_result_text(
+                        state.get("content", state.get("error", ""))
+                    )
+                    if output:
+                        body += _text_block(output, 700, "result")
+                    items.append(
+                        TranscriptItem(
+                            ts,
+                            "tool",
+                            _message_bubble(name, "toolcall", body, ts),
+                            tool_name=name,
+                        )
+                    )
+                elif part.get("type") in {"text", "reasoning"}:
+                    category = (
+                        "thinking" if part["type"] == "reasoning" else "assistant"
+                    )
+                    body = _render_markdownish(str(part.get("text", "")))
+                    items.append(
+                        TranscriptItem(
+                            ts, category, _message_bubble(category, category, body, ts)
+                        )
+                    )
+    totals = _blank_totals()
+    tokens = info.get("tokens")
+    if isinstance(tokens, dict):
+        cache = tokens.get("cache", {})
+        _add_usage(
+            totals,
+            {
+                "input": tokens.get("input", 0),
+                "output": tokens.get("output", 0),
+                "cache_read": cache.get("read", 0),
+                "cache_write": cache.get("write", 0),
+                "cost": info.get("cost"),
+            },
+        )
+    return items, meta, "opencode", totals
+
+
 def _load_agent_items(
     session_path: str,
 ) -> tuple[list[TranscriptItem], dict[str, str], str, dict[str, Any]]:
@@ -2897,6 +2968,15 @@ def _load_agent_items(
         and cached[:2] == cache_signature
     ):
         return cached[2]
+
+    if session_path.startswith("opencode:") and ARCHIVE_PATH is not None:
+        try:
+            result = _opencode_items(json.loads(path.read_bytes()))
+        except (OSError, ValueError, TypeError, AttributeError):
+            return [], {}, "unknown", _blank_totals()
+        if cache_signature is not None:
+            _AGENT_ITEMS_CACHE[session_path] = (*cache_signature, result)
+        return result
 
     records = _read_jsonl(path)
     kind = _detect_agent_kind(records)
@@ -2952,14 +3032,28 @@ def render_agent_session(session_path: str) -> str | None:
     path = (
         ARCHIVE_PATH_MAP.get(session_path) if ARCHIVE_PATH is not None else source_path
     )
-    if path is None or not path.is_file():
+    # Export live sessions only when their transcript is requested, never
+    # while enumerating traces on the index or when viewing a support ZIP.
+    if ARCHIVE_PATH is None and any(
+        ("opencode", session_path) in _summary_agent_sessions(summary)
+        for summary in known[session_path]
+    ):
+        data = opencode.export_session(session_path)
+        if data is None:
+            return _page(
+                "missing transcript — IDA MCP",
+                f'<div class="empty">OpenCode session unavailable: {_e(session_path)}</div>',
+            )
+        items, meta, kind, totals = _opencode_items(data)
+    elif path is None or not path.is_file():
         body = (
             '<div class="empty">Transcript was not included or no longer exists:<br>'
             f"<code>{_e(session_path)}</code></div>"
         )
         return _page("missing transcript — IDA MCP", body)
 
-    items, meta, kind, totals = _load_agent_items(session_path)
+    else:
+        items, meta, kind, totals = _load_agent_items(session_path)
     if kind == "pi":
         referenced_kinds = {
             referenced_kind
