@@ -6,7 +6,8 @@ import test, { type TestContext } from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
-import { MAX_OUTPUT_BYTES, truncateOutput } from "./core.ts";
+import { IDA_TOOLS, MAX_OUTPUT_BYTES, truncateOutput } from "./core.ts";
+import openCodePlugin from "./opencode.ts";
 import { settings as ompSettings } from "./test-stubs/omp.ts";
 
 // Neither host's packages are installed: each entry point is loaded against a
@@ -122,6 +123,87 @@ function deferred() {
   });
   return { promise, resolve };
 }
+
+test("OpenCode registers offline, shares in-flight startup per chat, and isolates clients", async (t) => {
+  const mcp = mockMcp(t);
+  mcp.listTools.mock.mockImplementation(async () => ({
+    tools: IDA_TOOLS.map((tool) => ({
+      name: tool.mcpName,
+      inputSchema: tool.parameters,
+    })),
+  }));
+  const cwd = resolve("workspace with spaces");
+  type RegisteredTool = {
+    name: string;
+    execute(args: object, context: object): Promise<unknown>;
+  };
+  const tools = new Map<string, RegisteredTool>();
+  let status!: (input: {
+    sessionID: string;
+    check: boolean;
+  }) => Promise<string>;
+  const stop = await openCodePlugin.setup({
+    location: { directory: cwd },
+    session: { get: async () => ({ location: { directory: cwd } }) },
+    rpc: {
+      register(_: unknown, methods: { status: typeof status }) {
+        status = methods.status;
+      },
+    },
+    tool: {
+      transform(fn: (editor: { add(tool: RegisteredTool): void }) => void) {
+        fn({
+          add(tool) {
+            tools.set(tool.name, tool);
+          },
+        });
+      },
+    },
+    event: { async *subscribe() {} },
+  } as never);
+  t.after(async () => {
+    if (stop) await stop();
+  });
+  assert.deepEqual(
+    [...tools.keys()],
+    IDA_TOOLS.map((tool) => tool.name),
+  );
+  assert.match(
+    await status({ sessionID: "ses_one", check: false }),
+    /Not started/,
+  );
+  assert.equal(mcp.connect.mock.callCount(), 0);
+  const open = (sessionID: string) =>
+    tools
+      .get("ida_open_database")!
+      .execute(
+        { path: "same.bin" },
+        { sessionID, signal: new AbortController().signal },
+      );
+  await Promise.all([
+    open("ses_one"),
+    status({ sessionID: "ses_one", check: true }),
+  ]);
+  assert.equal(mcp.connect.mock.callCount(), 1);
+  assert.equal(mcp.listTools.mock.callCount(), 1);
+  assert.match(
+    await status({ sessionID: "ses_two", check: false }),
+    /Not started/,
+  );
+  await open("ses_two");
+  const [a, b] = mcp.callTool.mock.calls;
+  assert.notEqual(a.this, b.this);
+  for (const [call, id] of [
+    [a, "ses_one"],
+    [b, "ses_two"],
+  ] as const) {
+    assert.deepEqual(call.arguments[0], {
+      name: "open_database",
+      arguments: { path: resolve(cwd, "same.bin") },
+      _meta: { "ai.opencode/sessionID": id },
+    });
+  }
+});
 
 for (const [kind, discoverable] of [
   ["pi", false],

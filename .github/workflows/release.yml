@@ -91,7 +91,7 @@ jobs:
           git add \
             package.json package-lock.json pyproject.toml uv.lock \
             ida-plugin.json .claude-plugin/plugin.json .codex-plugin/plugin.json \
-            .github/plugin/plugin.json
+            .github/plugin/plugin.json .antigravity-plugin/plugin.json
           git diff --cached --check
           if git diff --cached --quiet; then
             echo "Expected the version bump to change the managed files" >&2
