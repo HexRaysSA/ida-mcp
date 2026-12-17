@@ -847,6 +847,19 @@ def test_database_disconnect_trace_survives_unavailable_logging_transport(
     assert traces[0][1]["level"] == "warning"
 
 
+@pytest.mark.parametrize("instance_id", [None, "other"])
+def test_reference_routes_to_manager(monkeypatch, instance_id):
+    lookup = Mock(return_value="Plugin instructions")
+    monkeypatch.setattr(mcp_api, "DATABASE_MANAGER", SimpleNamespace(reference=lookup))
+    monkeypatch.setattr(mcp_api, "TRACE", Mock())
+    args = {"query": "emulation"}
+    if instance_id is not None:
+        args["instance_id"] = instance_id
+    response = mcp_api.mcp.registry.methods["tools/call"]("reference", args, None)
+    assert response["content"][0]["text"] == "Plugin instructions"
+    lookup.assert_called_once_with("emulation", instance_id)
+
+
 def test_claude_hook_link_attaches_transcript_to_tool_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -864,7 +877,9 @@ def test_claude_hook_link_attaches_transcript_to_tool_call(
         ),
     )
     monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "claude_session_path")
-    monkeypatch.setattr(mcp_api, "lookup_reference", lambda query: f"ref:{query}")
+    monkeypatch.setattr(
+        mcp_api, "DATABASE_MANAGER", SimpleNamespace(reference=lambda q, i: f"ref:{q}")
+    )
 
     link_file = write_hook_link(
         "claude",
@@ -1017,7 +1032,9 @@ def test_tool_arguments_meta_is_not_promoted_to_request_metadata(
         ),
     )
     monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "claude_session_path")
-    monkeypatch.setattr(mcp_api, "lookup_reference", lambda query: f"ref:{query}")
+    monkeypatch.setattr(
+        mcp_api, "DATABASE_MANAGER", SimpleNamespace(reference=lambda q, i: f"ref:{q}")
+    )
 
     with pytest.raises(JsonRpcException, match="_meta"):
         mcp_api.mcp.registry.methods["tools/call"](
@@ -1045,7 +1062,9 @@ def test_copilot_native_request_meta_records_session_path(
         ),
     )
     monkeypatch.setattr(mcp_api, "_AGENT_SESSION_PATH_FIELD", "copilot_session_path")
-    monkeypatch.setattr(mcp_api, "lookup_reference", lambda query: f"ref:{query}")
+    monkeypatch.setattr(
+        mcp_api, "DATABASE_MANAGER", SimpleNamespace(reference=lambda q, i: f"ref:{q}")
+    )
 
     response = mcp_api.mcp.registry.methods["tools/call"](
         "reference",
