@@ -54,7 +54,7 @@ The process-wide ZeroMCP server exposes six tools:
 
 - `open_database(path, set_current=True)`
 - `execute_python(code, instance_id=None, timeout=360)`
-- `reference(query)`
+- `reference(query, instance_id=None)`
 - `list_databases()`
 - `save_database(instance_id=None)`
 - `close_database(instance_id=None)`
@@ -62,6 +62,10 @@ The process-wide ZeroMCP server exposes six tools:
 `DatabaseManager` keeps MCP-local instance IDs and one lease for each attached
 Nexus database. Separate MCP server processes retain independent leases. Closing
 one MCP handle never closes a GUI database or another client's lease.
+
+`reference` searches the selected or current IDA interpreter's API and plugin
+documents. Without a current database, Nexus uses its default reference snapshot.
+It does not run code in the agent's Python namespace or wait for autoanalysis.
 
 `execute_python` resolves the target once, waits for initial autoanalysis, and
 then performs persistent lease-scoped execution. MCP cancellation sends a

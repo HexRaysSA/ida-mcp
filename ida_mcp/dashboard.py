@@ -1041,7 +1041,8 @@ def _render_tool_call_card(call: dict[str, Any], *, pending: bool) -> str:
     elif (
         tool == "reference"
         and isinstance(arguments.get("query"), str)
-        and set(arguments) == {"query"}
+        and arguments.get("instance_id") is None
+        and set(arguments) <= {"query", "instance_id"}
     ):
         parts.append(
             '<div class="execution-field"><div class="name mono">query</div>'

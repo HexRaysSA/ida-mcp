@@ -3,7 +3,7 @@
 This server exposes a compact surface for the ida-domain API:
 - open_database(...): attach to a GUI database or shared idalib worker
 - execute_python(code): run Python against an already-open database
-- reference(query): look up the active ida-domain API reference
+- reference(query, instance_id=None): search IDA Python APIs and plugin documentation
 - list_databases(): discover registered GUI and idalib database instances
 - save_database(...): explicitly save an active database
 - close_database(...): release this MCP server's handle and lease
@@ -881,13 +881,23 @@ def reference(
         str,
         "Class, method, or reverse-engineering concept to look up in the IDA reference.",
     ],
+    instance_id: Annotated[
+        str | None,
+        "Optional database instance id. Defaults to the current instance, or the default IDA reference if none is open.",
+    ] = None,
 ) -> str:
-    """Look up the IDA Pro ida-domain Python API by task or name, e.g.
+    """Look up IDA Pro Python APIs (ida-domain and plugins) by task or name, e.g.
     "decompile function", "xrefs to address", "list strings",
     "rename local variable", "struct type". Returns API signatures and usage
     examples for IDA analysis via execute_python.
     """
 
+    # Keep untargeted lookup working with older Nexus installations.
+    lookup = getattr(DATABASE_MANAGER, "reference", None)
+    if lookup is not None:
+        return lookup(query, instance_id)
+    if instance_id is not None:
+        raise McpToolError("Update ida-nexus to search a specific instance")
     return lookup_reference(query)
 
 
