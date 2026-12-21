@@ -7,7 +7,7 @@ import idaapi
 
 
 class IDAMCPPlugin(idaapi.plugin_t):
-    flags = idaapi.PLUGIN_FIX | idaapi.PLUGIN_KEEP
+    flags = idaapi.PLUGIN_KEEP
     comment = "Official Hex-Rays IDA MCP Server."
     help = ""
     wanted_name = "Hex-Rays MCP"
