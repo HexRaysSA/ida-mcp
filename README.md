@@ -24,6 +24,12 @@ hcli mcp install
 
 This will install the GUI plugin and interactively offer you to install the supported agent plugins.
 
+### Offline installation
+
+Machines without network access can install from the `ida-mcp-offline` archive of a
+[release](https://github.com/HexRaysSA/ida-mcp/releases). It needs neither uv nor Git.
+See [Installing IDA MCP without network access](docs/OFFLINE.md).
+
 ### Manual installation
 
 <details>

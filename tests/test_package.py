@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import importlib.util
 import json
 import re
 import tomllib
@@ -48,6 +49,23 @@ def test_plugin_ida_nexus_dependency_matches_pyproject() -> None:
         "ida-plugin.json pythonDependencies is out of sync with pyproject.toml "
         f"dependencies: {plugin_ida_nexus[0]!r} != {pyproject_ida_nexus[0]!r}"
     )
+
+
+def test_version_bump_updates_the_server_pin_of_the_plugin() -> None:
+    path = ROOT / ".github" / "bump_version.py"
+    spec = importlib.util.spec_from_file_location("bump_version", path)
+    assert spec is not None and spec.loader is not None
+    bump_version = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bump_version)
+
+    plugin = json.loads((ROOT / "ida-plugin.json").read_text(encoding="utf-8"))
+    old = plugin["plugin"]["version"]
+    assert f"ida-mcp=={old}" in plugin["plugin"]["pythonDependencies"]
+
+    new = "20990101.0.1"
+    updated = json.loads(bump_version._updated_files(old, new)["ida-plugin.json"])
+    assert updated["plugin"]["version"] == new
+    assert f"ida-mcp=={new}" in updated["plugin"]["pythonDependencies"]
 
 
 def test_moved_modules_are_importable() -> None:
