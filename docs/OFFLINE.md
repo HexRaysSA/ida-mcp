@@ -68,8 +68,9 @@ uv, Git and a Python package index are not needed.
 
 5. Restart the agent and ask it to open a file in IDA.
 
-If the ida-mcp agent plugin is installed from an online setup, disable it. It
-starts the server through uv, which needs network access. In Claude Code:
+If the ida-mcp agent plugin is installed from an online setup, disable it.
+Otherwise the agent runs a second server, whose version can differ from the
+version of the plugin in IDA. In Claude Code:
 
 ```bash
 claude plugin disable ida-mcp@HexRaysSA
