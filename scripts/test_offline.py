@@ -76,7 +76,7 @@ def main() -> int:
             raise SystemExit("OFFLINE.md is missing")
         plugin = read_plugin(bundle)
 
-        venv.create(work / "venv", with_pip=True)
+        venv.create(work / "venv", symlinks=os.name != "nt", with_pip=True)
         scripts = work / "venv" / ("Scripts" if os.name == "nt" else "bin")
         pip = [str(scripts / "python"), "-m", "pip", "install", "--no-index"]
         pip += ["--find-links", str(find_wheelhouse(bundle)), "--"]
