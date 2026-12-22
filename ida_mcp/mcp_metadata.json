@@ -177,13 +177,25 @@
       },
       {
         "name": "reference",
-        "description": "Look up the IDA Pro ida-domain Python API by task or name, e.g.\n\"decompile function\", \"xrefs to address\", \"list strings\",\n\"rename local variable\", \"struct type\". Returns API signatures and usage\nexamples for IDA analysis via execute_python.",
+        "description": "Look up IDA Pro Python APIs (ida-domain and plugins) by task or name, e.g.\n\"decompile function\", \"xrefs to address\", \"list strings\",\n\"rename local variable\", \"struct type\". Returns API signatures and usage\nexamples for IDA analysis via execute_python.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "query": {
               "type": "string",
               "description": "Class, method, or reverse-engineering concept to look up in the IDA reference."
+            },
+            "instance_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional database instance id. Defaults to the current instance, or the default IDA reference if none is open.",
+              "default": null
             }
           },
           "required": [
