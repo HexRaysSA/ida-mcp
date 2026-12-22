@@ -38,6 +38,10 @@ def create_bundle(wheel: Path, work: Path) -> Path:
         cwd=ROOT,
         check=True,
     )
+    # PyPI may have a newer server than this one.
+    server_version = wheel.name.split("-")[1]
+    with constraints.open("a", encoding="utf-8") as file:
+        file.write(f"ida-mcp=={server_version}\n")
 
     archive = work / "bundle.zip"
     command = ["uvx", "--from", HCLI, "hcli", "plugin"]

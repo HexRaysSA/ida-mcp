@@ -179,11 +179,11 @@ def _updated_files(old: str, new: str) -> dict[str, str]:
         )
     texts["uv.lock"] = uv_text
 
-    # The IDA plugin installs the server of the same release.
+    # hcli runs pip without --upgrade, so only a new minimum updates the server.
     texts["ida-plugin.json"] = _replace_exact(
         texts["ida-plugin.json"],
-        f'"{PROJECT_NAME}=={old}"',
-        f'"{PROJECT_NAME}=={new}"',
+        f'"{PROJECT_NAME}>={old}"',
+        f'"{PROJECT_NAME}>={new}"',
         "ida-plugin.json",
     )
     return texts
