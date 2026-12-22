@@ -8,6 +8,7 @@
       "args": [
         "run",
         "--no-dev",
+        "--no-editable",
         "--project",
         "${CLAUDE_PLUGIN_ROOT}",
         "ida-mcp",
@@ -15,6 +16,7 @@
         "--agent=claude"
       ],
       "env": {
+        "UV_PROJECT_ENVIRONMENT": ".venvs/20261222.0.1",
         "IDA_MCP_ID": "${IDA_MCP_ID:-}",
         "IDA_MCP_IDLE_TIMEOUT": "${IDA_MCP_IDLE_TIMEOUT:-}",
         "IDAUSR": "${IDAUSR:-}",
@@ -34,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --no-dev --project ${CLAUDE_PLUGIN_ROOT} ida-mcp hook claude"
+            "command": "uv run --no-dev --no-editable --directory \"${CLAUDE_PLUGIN_ROOT}\" --env-file agent.env ida-mcp hook claude"
           }
         ]
       }

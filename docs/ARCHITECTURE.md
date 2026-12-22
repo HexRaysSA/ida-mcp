@@ -35,6 +35,16 @@ The `ida-mcp` entry point requires one subcommand:
 The CLI imports command implementations lazily. Dashboard, log, and hook
 operations therefore do not initialize the MCP server or database manager.
 
+Agent servers and hooks reuse a non-editable uv environment per release. This
+keeps warm starts fast and lets a new release install alongside a running one
+without replacing its locked `ida-mcp.exe` on Windows. The version bump updates
+`agent.env` and the manifests together. Launchers running in the plugin root
+load `agent.env`; servers using `--project` set `UV_PROJECT_ENVIRONMENT`
+directly to preserve the caller's working directory. Paths are relative to the
+plugin root except on Antigravity, which uses its writable plugin data folder.
+Old `.venvs/<version>` directories can be removed after their sessions and
+workers exit. The development `.venv` is separate.
+
 The Pi/OMP extensions register tools during `session_start`; the OpenCode v2
 plugin registers them in a server-side tool transform during setup. All three
 use the packaged `ida_mcp/mcp_metadata.json` schema. The shared bridge imports the MCP SDK and starts

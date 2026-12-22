@@ -9,8 +9,11 @@
         "args": [
           "run",
           "--no-dev",
-          "--project",
+          "--no-editable",
+          "--directory",
           "${PLUGIN_ROOT}",
+          "--env-file",
+          "agent.env",
           "ida-mcp",
           "hook",
           "copilot"

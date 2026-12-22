@@ -4,6 +4,7 @@ import ast
 import importlib
 import json
 import re
+import shlex
 import tomllib
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from ida_mcp import dashboard, logs, mcp
 from ida_mcp.paths import get_mcp_state_dir
 
 ROOT = Path(__file__).parents[1]
+with (ROOT / "pyproject.toml").open("rb") as file:
+    AGENT_ENV = f".venvs/{tomllib.load(file)['project']['version']}"
 
 
 def test_console_script_uses_ida_mcp_package() -> None:
@@ -94,6 +97,9 @@ def test_environment_whitelists_match() -> None:
         value = json.loads((ROOT / path).read_text(encoding="utf-8"))
         for key in pointer:
             value = value[key]
+        if isinstance(value, dict):
+            # This is fixed by the plugin, not forwarded from the host.
+            assert value.pop("UV_PROJECT_ENVIRONMENT") == AGENT_ENV, path
         declarations[path] = value
 
     errors = []
@@ -111,6 +117,37 @@ def test_environment_whitelists_match() -> None:
     assert not errors, "\n".join(errors)
 
 
+def test_agent_servers_and_hooks_reuse_the_release_environment() -> None:
+    def manifest(path: str) -> dict:
+        return json.loads((ROOT / path).read_text(encoding="utf-8"))
+
+    env = (ROOT / "agent.env").read_text(encoding="utf-8").strip()
+    assert env == f"UV_PROJECT_ENVIRONMENT={AGENT_ENV}"
+    assert "agent.env" in manifest("package.json")["files"]
+    claude = manifest(".claude-plugin/plugin.json")
+    codex = manifest(".codex-plugin/mcp.json")["ida"]
+    copilot = manifest(".github/plugin/mcp.json")["mcpServers"]["ida"]
+    antigravity = manifest("mcp_config.json")["mcpServers"]["ida"]
+    for server in (claude["mcpServers"]["ida"], codex, copilot, antigravity):
+        assert "--no-editable" in server["args"]
+        assert "--isolated" not in server["args"]
+
+    assert codex["cwd"] == "."
+    assert codex["args"][codex["args"].index("--env-file") + 1] == "agent.env"
+    extension = (ROOT / "extension/core.ts").read_text(encoding="utf-8")
+    assert re.search(r'"--no-editable",\s*"--env-file",\s*"agent.env"', extension)
+
+    copilot_hook = manifest(".github/plugin/hooks.json")["hooks"]["preMcpToolCall"][0]
+    hooks = [copilot_hook["args"]]
+    for config in (claude, manifest(".codex-plugin/hooks.json")):
+        command = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        hooks.append(shlex.split(command))
+    for args in hooks:
+        assert "--no-editable" in args and "--directory" in args
+        assert "--isolated" not in args
+        assert args[args.index("--env-file") + 1] == "agent.env"
+
+
 def test_antigravity_plugin_configuration_matches_tools() -> None:
     manifest = json.loads(
         (ROOT / ".antigravity-plugin/plugin.json").read_text(encoding="utf-8")
@@ -123,7 +160,9 @@ def test_antigravity_plugin_configuration_matches_tools() -> None:
     assert "--project" in ida_server["args"]
     assert "${PLUGIN_ROOT}" in ida_server["args"]
     assert "--agent=antigravity" in ida_server["args"]
-    assert ida_server["env"] == {"UV_PROJECT_ENVIRONMENT": "${PLUGIN_DATA}/venv"}
+    assert ida_server["env"] == {
+        "UV_PROJECT_ENVIRONMENT": "${PLUGIN_DATA}/" + AGENT_ENV
+    }
 
     metadata = json.loads(
         (ROOT / "ida_mcp/mcp_metadata.json").read_text(encoding="utf-8")

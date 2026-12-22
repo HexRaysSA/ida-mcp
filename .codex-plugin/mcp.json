@@ -4,6 +4,9 @@
     "args": [
       "run",
       "--no-dev",
+      "--no-editable",
+      "--env-file",
+      "agent.env",
       "ida-mcp",
       "stdio",
       "--agent=codex"

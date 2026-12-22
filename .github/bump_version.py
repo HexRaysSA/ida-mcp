@@ -49,17 +49,14 @@ JSON_FIELDS: dict[str, tuple[tuple[str, ...], ...]] = {
     ".github/plugin/plugin.json": (("version",),),
     ".antigravity-plugin/plugin.json": (("version",),),
 }
-MANAGED_FILES = (
-    "package.json",
-    "package-lock.json",
-    "pyproject.toml",
-    "uv.lock",
-    "ida-plugin.json",
+# Stdio servers and hooks must switch environments together on upgrades.
+ENVIRONMENT_FILES = (
+    "agent.env",
     ".claude-plugin/plugin.json",
-    ".codex-plugin/plugin.json",
-    ".github/plugin/plugin.json",
-    ".antigravity-plugin/plugin.json",
+    ".github/plugin/mcp.json",
+    "mcp_config.json",
 )
+MANAGED_FILES = sorted({*JSON_FIELDS, *ENVIRONMENT_FILES, "pyproject.toml", "uv.lock"})
 
 
 class VersionError(RuntimeError):
@@ -160,6 +157,10 @@ def _updated_files(old: str, new: str) -> dict[str, str]:
 
     for path in JSON_FIELDS:
         texts[path] = _replace_json_versions(path, texts[path], old, new)
+    for path in ENVIRONMENT_FILES:
+        texts[path] = _replace_exact(
+            texts[path], f".venvs/{old}", f".venvs/{new}", path
+        )
 
     texts["pyproject.toml"] = _replace_exact(
         texts["pyproject.toml"],
