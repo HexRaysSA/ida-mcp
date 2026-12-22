@@ -44,7 +44,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ida-nexus", specifier = ">=0.14.4" },
+    { name = "ida-nexus", specifier = ">=0.15.0" },
     { name = "packaging" },
     { name = "zeromcp", specifier = ">=1.10.3" },
 ]
@@ -58,14 +58,14 @@ dev = [
 
 [[package]]
 name = "ida-nexus"
-version = "0.14.4"
+version = "0.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ida-domain" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/91/47/3b10b06739ddff852872a99a2e377241af542b9b4ff3795a820ba3e2f5a0/ida_nexus-0.14.4.tar.gz", hash = "sha256:24dc7a1a4f3eab04f7ae36333ffb77f1d99038a1279ad526475f52fe0e2ae259", size = 241344, upload-time = "2026-12-07T18:33:30.243Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6d/f2/59d4d9ea00a6eeea5b202c7da9fbb3ea7d514b13fa6075b32db08d820a47/ida_nexus-0.15.0.tar.gz", hash = "sha256:d9b1e42129172e5647ccdb43d2ea317f130d2c3a5b07f0d3d53da5f7b2646ebf", size = 265780, upload-time = "2026-12-22T11:33:17.206Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6b/5f/34acdb6e01b479a3e741c363496b5029681ace7cb5a0a1fa8b1dd4209dfc/ida_nexus-0.14.4-py3-none-any.whl", hash = "sha256:9ee5dd3b5ff2bb48371c837b327407c7d10a20c45ad3f7219861b3fa33b5cb40", size = 131298, upload-time = "2026-12-07T18:33:31.511Z" },
+    { url = "https://files.pythonhosted.org/packages/21/70/54ca9e6ba70c36cfa83ad837dc5c3d1da7cc04a4eab80c86df2f21401cbd/ida_nexus-0.15.0-py3-none-any.whl", hash = "sha256:d56437e1669694e164ce2621f27523e86a8440bd4a8d911a26fa38ba1f889a13", size = 144622, upload-time = "2026-12-22T11:33:15.93Z" },
 ]
 
 [[package]]
