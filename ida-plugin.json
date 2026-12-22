@@ -20,7 +20,8 @@
     },
     "requiresPython": ">=3.11",
     "pythonDependencies": [
-      "ida-nexus>=0.15.0"
+      "ida-nexus>=0.15.0",
+      "ida-mcp>=20261222.0.1"
     ]
   }
 }

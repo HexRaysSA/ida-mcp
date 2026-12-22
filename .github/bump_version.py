@@ -178,6 +178,14 @@ def _updated_files(old: str, new: str) -> dict[str, str]:
             f"uv.lock: expected one {PROJECT_NAME!r} package version, found {count}"
         )
     texts["uv.lock"] = uv_text
+
+    # hcli runs pip without --upgrade, so only a new minimum updates the server.
+    texts["ida-plugin.json"] = _replace_exact(
+        texts["ida-plugin.json"],
+        f'"{PROJECT_NAME}>={old}"',
+        f'"{PROJECT_NAME}>={new}"',
+        "ida-plugin.json",
+    )
     return texts
 
 
