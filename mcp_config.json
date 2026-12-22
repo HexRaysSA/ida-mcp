@@ -5,6 +5,7 @@
       "args": [
         "run",
         "--no-dev",
+        "--no-editable",
         "--project",
         "${PLUGIN_ROOT}",
         "ida-mcp",
@@ -12,7 +13,7 @@
         "--agent=antigravity"
       ],
       "env": {
-        "UV_PROJECT_ENVIRONMENT": "${PLUGIN_DATA}/venv"
+        "UV_PROJECT_ENVIRONMENT": "${PLUGIN_DATA}/.venvs/20261222.0.1"
       },
       "timeoutSeconds": 600,
       "tools": {

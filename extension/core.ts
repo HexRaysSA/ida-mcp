@@ -200,7 +200,17 @@ export function createIdaMcp<Ctx extends IdaToolContext>({
       }
       const transport = new StdioClientTransport({
         command: "uv",
-        args: ["run", "--no-dev", "ida-mcp", "stdio", `--agent=${agent}`],
+        // Reuse the release's environment without replacing a running server.
+        args: [
+          "run",
+          "--no-dev",
+          "--no-editable",
+          "--env-file",
+          "agent.env",
+          "ida-mcp",
+          "stdio",
+          `--agent=${agent}`,
+        ],
         cwd: PACKAGE_ROOT,
         stderr: "pipe",
         env,

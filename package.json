@@ -29,6 +29,7 @@
     "ida_mcp/*.py",
     "ida_mcp/*.json",
     "pyproject.toml",
+    "agent.env",
     "uv.lock"
   ],
   "omp": {

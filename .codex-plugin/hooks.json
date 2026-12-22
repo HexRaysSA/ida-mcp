@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --no-dev --project ${PLUGIN_ROOT} ida-mcp hook codex",
+            "command": "uv run --no-dev --no-editable --directory \"${PLUGIN_ROOT}\" --env-file agent.env ida-mcp hook codex",
             "statusMessage": "Linking IDA trace to Codex session"
           }
         ]
